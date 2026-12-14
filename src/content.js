@@ -1,13 +1,12 @@
 // ─────────────────────────────────────────────────────────────────────
-//  THE TRAINING DATA FOR YOUR DIGITAL TWIN.
-//  The site tells your story as a model being trained:
-//    noise → data → features → model → training → converged twin → inference
-//  Each chapter below feeds one stage of the 3D scene.
-//  Replace every line in [square brackets] with the real thing.
+//  EVERYTHING ON THE SITE COMES FROM THIS FILE.
+//  Lines in [square brackets] are facts only you know: replace them.
+//  Lines marked "sample copy" are written for you: rewrite in your voice.
 // ─────────────────────────────────────────────────────────────────────
 
 export const me = {
   name: 'Prem',
+  wordmark: 'P R E M',                          // the huge letters behind the figure
   role: 'AI / ML engineer',
   location: '[City, Country]',
   email: '[you@yourdomain.com]',
@@ -15,60 +14,51 @@ export const me = {
     { label: 'GitHub', url: 'https://github.com/' },
     { label: 'LinkedIn', url: 'https://www.linkedin.com/' },
     { label: 'Hugging Face', url: 'https://huggingface.co/' },
-    { label: 'Google Scholar', url: 'https://scholar.google.com/' },
   ],
 };
 
-// Stage 1 · Data — who you are, in plain words. Streams of data pour in.
-export const data = {
-  heading: 'Every model starts as raw data. So did I.',
-  body: [
-    '[Two or three sentences about who you are, what problems you work on, and why.]',
-    '[One sentence about what you are working on right now.]',
+// Hero line under the figure (sample copy)
+export const hero = {
+  line1: 'Teaching machines to see, read and reason,',
+  line2: 'one model at a time.',
+};
+
+// Three progressive levels: your path, shown one card at a time over the dunes.
+export const levels = {
+  heading: ['“Curious”', '→ “Engineer”'],   // sample copy
+  sub: '3 progressive levels of how I got here',
+  items: [
+    { name: 'Learn', years: '[Year – Year]', line: '[What you studied or taught yourself]', detail: '[School, course or key topics]' },
+    { name: 'Build', years: '[Year – Year]', line: '[Your first real models and projects]', detail: '[Where, and with what]' },
+    { name: 'Ship', years: '[Year – now]', line: '[Models running in production]', detail: '[Company, team or product]' },
   ],
 };
 
-// Stage 2 · Features — your skills. Each group becomes a cluster in embedding space.
-export const features = {
-  heading: 'What I learned, clustered by what it is for.',
+// The big sentence that fills in word by word. Wrap words in *stars* to make them bold. (sample copy)
+export const statement = '*I* am not just another model trainer, I build *“intelligent systems people can trust”*';
+
+// Skills, shown as tabs.
+export const skills = {
+  heading: 'The toolkit',
+  sub: 'What I reach for, by layer of the stack',
   groups: [
     { name: 'Languages', items: ['[Skill]', '[Skill]', '[Skill]'] },
-    { name: 'Modelling', items: ['[Skill]', '[Skill]', '[Skill]'] },
+    { name: 'Modelling', items: ['[Skill]', '[Skill]', '[Skill]', '[Skill]'] },
     { name: 'Data', items: ['[Skill]', '[Skill]', '[Skill]'] },
     { name: 'Deployment', items: ['[Skill]', '[Skill]', '[Skill]'] },
   ],
 };
 
-// Stage 3 · Model — your projects. Each one lights its own path through the network.
+// Projects, on glass cards that slide past as you scroll.
+// Optional: put an image in /public/projects/ and set image: '/projects/file.jpg'
 export const projects = [
-  { title: '[Project one]', year: '[Year]', kind: '[e.g. LLM agent, vision model]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result, e.g. accuracy, latency, users]', stack: ['[Tech]', '[Tech]'], url: '' },
-  { title: '[Project two]', year: '[Year]', kind: '[Type of project]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', stack: ['[Tech]', '[Tech]'], url: '' },
-  { title: '[Project three]', year: '[Year]', kind: '[Type of project]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', stack: ['[Tech]', '[Tech]'], url: '' },
+  { title: '[Project one]', kind: '[e.g. LLM agent]', year: '[Year]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', url: '', image: '' },
+  { title: '[Project two]', kind: '[e.g. Vision model]', year: '[Year]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', url: '', image: '' },
+  { title: '[Project three]', kind: '[e.g. Data platform]', year: '[Year]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', url: '', image: '' },
+  { title: '[Project four]', kind: '[Type]', year: '[Year]', text: '[The problem, your approach, and the measured result.]', metric: '[Key result]', url: '', image: '' },
 ];
 
-// Stage 4 · Training — your path, oldest first. Each stop is a checkpoint on the descent.
-export const training = {
-  heading: 'Every checkpoint lowered the loss a little.',
-  checkpoints: [
-    { year: '[Year]', title: '[Degree, role or milestone]', place: '[School or company]' },
-    { year: '[Year]', title: '[Degree, role or milestone]', place: '[School or company]' },
-    { year: '[Year]', title: '[Degree, role or milestone]', place: '[School or company]' },
-    { year: '[Year]', title: '[Degree, role or milestone]', place: '[School or company]' },
-  ],
-};
-
-// Stage 5 · Twin — the model converges into a person. What you stand for.
-export const twin = {
-  heading: 'The model converges. This is the shape of how I work.',
-  principles: [
-    { title: '[Principle]', text: '[One sentence on how it shows up in your work.]' },
-    { title: '[Principle]', text: '[One sentence on how it shows up in your work.]' },
-    { title: '[Principle]', text: '[One sentence on how it shows up in your work.]' },
-  ],
-};
-
-// Stage 6 · Inference — contact. Visitors "query" the twin; it opens an email to you.
-export const inference = {
-  heading: 'Run inference. Ask me anything.',
-  body: '[One sentence on what kind of work, collaboration or conversation you are open to.]',
+export const contact = {
+  heading: 'Have a problem worth modelling?',   // sample copy
+  sub: '[One sentence on what kind of work or collaboration you are open to.]',
 };
