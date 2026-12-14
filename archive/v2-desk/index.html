@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prem — notes from the desk</title>
+  <meta name="description" content="An interactive portfolio told as one night at a desk: the notebook, the screen, the wall and the letter." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..500&family=Instrument+Sans:wght@400..600&family=Caveat:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body class="locked">
+  <canvas id="gl" aria-hidden="true"></canvas>
+
+  <!-- Loading -->
+  <div class="loader" id="loader">
+    <p class="loader-name" data-name></p>
+    <p class="loader-sub">Setting up the room</p>
+    <div class="loader-line"><i id="loadFill"></i></div>
+  </div>
+
+  <!-- Entry -->
+  <div class="gate" id="gate" hidden>
+    <div class="gate-inner">
+      <p class="gate-kicker">An interactive portfolio</p>
+      <h1 class="gate-title"><span data-name></span><em>Notes from the desk</em></h1>
+      <p class="gate-text">One night, one room, everything I make. This story has sound and is best with headphones.</p>
+      <div class="gate-actions">
+        <button id="enterSound" class="btn-solid">Enter with sound</button>
+        <button id="enterQuiet" class="btn-line">Without sound</button>
+      </div>
+      <p class="gate-note">Every scene is built in your browser as you scroll. No video.</p>
+    </div>
+  </div>
+
+  <header class="bar" id="bar">
+    <a href="#prologue" class="bar-name" data-goto="0"><span data-name></span></a>
+    <p class="bar-chapter" id="barChapter" aria-live="polite"></p>
+    <div class="bar-tools">
+      <button id="soundBtn" class="bar-btn" aria-pressed="false">Sound off</button>
+      <button id="contentsBtn" class="bar-btn" aria-expanded="false" aria-controls="contents">Contents</button>
+    </div>
+  </header>
+
+  <nav class="contents" id="contents" hidden aria-label="Chapters">
+    <ol id="contentsList"></ol>
+  </nav>
+
+  <main id="story">
+    <section class="ch" id="prologue" data-vh="170">
+      <div class="panel panel-center">
+        <h2 class="pro-title"><span data-name></span></h2>
+        <p class="pro-role" id="role"></p>
+        <p class="pro-line">It usually starts late, at this desk.</p>
+        <button class="hold" id="hold" aria-label="Press and hold to switch on the lamp">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" class="hold-track" /><circle cx="32" cy="32" r="29" class="hold-ring" id="holdRing" /></svg>
+          <span class="hold-dot"></span>
+        </button>
+        <p class="hold-label" id="holdLabel">Press and hold to switch on the lamp</p>
+        <p class="scroll-cue" id="scrollCue">Scroll</p>
+      </div>
+    </section>
+
+    <section class="ch" id="desk" data-vh="220">
+      <div class="panel">
+        <p class="num">I · The desk</p>
+        <h2 class="h" id="deskHead"></h2>
+        <div class="body" id="deskBody"></div>
+        <p class="meta" id="deskMeta"></p>
+      </div>
+    </section>
+
+    <section class="ch" id="notebook">
+      <div class="panel">
+        <p class="num">II · The notebook</p>
+        <h2 class="h" id="processHead"></h2>
+        <ol class="steps" id="steps"></ol>
+      </div>
+    </section>
+
+    <section class="ch" id="screen">
+      <div class="panel">
+        <p class="num">III · The screen</p>
+        <p class="count" id="projCount"></p>
+        <h2 class="h" id="projTitle"></h2>
+        <p class="meta" id="projMeta"></p>
+        <p class="body-p" id="projText"></p>
+        <p class="stack" id="projStack"></p>
+        <a class="link" id="projLink" target="_blank" rel="noopener">Open the project</a>
+      </div>
+    </section>
+
+    <section class="ch" id="wall">
+      <div class="panel">
+        <p class="num">IV · The wall</p>
+        <h2 class="h" id="journeyHead"></h2>
+        <ol class="stops" id="stops"></ol>
+      </div>
+    </section>
+
+    <section class="ch" id="notes" data-vh="210">
+      <div class="panel">
+        <p class="num">V · The notes</p>
+        <h2 class="h" id="toolsHead"></h2>
+        <dl class="groups" id="groups"></dl>
+      </div>
+    </section>
+
+    <section class="ch" id="letter" data-vh="230">
+      <div class="panel">
+        <p class="num">VI · The letter</p>
+        <h2 class="h" id="letterHead"></h2>
+        <p class="body-p" id="letterBody"></p>
+        <a class="mail" id="mail"></a>
+        <p class="hint">Or click the envelope on the desk.</p>
+        <ul class="socials" id="socials"></ul>
+        <p class="credit">Every object in this room is modelled and lit in code, in real time. <span id="year"></span></p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

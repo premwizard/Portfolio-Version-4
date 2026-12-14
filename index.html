@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prem — a digital twin</title>
+  <meta name="description" content="An interactive portfolio of an AI / ML engineer, told as a model being trained: from noise, to data, to features, to a network, to a converged digital twin." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body class="locked" data-tone="dark">
+  <canvas id="gl" aria-hidden="true"></canvas>
+
+  <div class="loader" id="loader">
+    <p class="mono">Sampling the training set <span id="loadPct">0</span>%</p>
+  </div>
+
+  <div class="gate" id="gate" hidden>
+    <div class="gate-inner">
+      <h1 class="gate-title"><span data-name></span><em>a digital twin</em></h1>
+      <p class="gate-text">This portfolio is a model being trained, from random noise to a person. Scroll through each stage. It has sound and is best with headphones.</p>
+      <div class="gate-actions">
+        <button id="enterSound" class="btn-solid">Enter with sound</button>
+        <button id="enterQuiet" class="btn-line">Without sound</button>
+      </div>
+      <p class="gate-note">Every particle is computed live in your browser. No video.</p>
+    </div>
+  </div>
+
+  <header class="bar" id="bar">
+    <a href="#s0" class="bar-name" data-goto="0"><span data-name></span><span class="bar-role" id="barRole"></span></a>
+    <nav class="stages" id="stages" aria-label="Stages"></nav>
+    <button id="soundBtn" class="bar-btn" aria-pressed="false">Sound off</button>
+  </header>
+
+  <div class="labels" id="labels" aria-hidden="true"></div>
+
+  <aside class="log mono" id="log" aria-hidden="true">
+    <span>epoch <b id="epoch">0000</b></span>
+    <span>loss <b id="loss">2.3026</b></span>
+    <span id="stageName">noise</span>
+  </aside>
+
+  <main id="story">
+    <section class="ch" id="s0" data-vh="160">
+      <div class="panel panel-center">
+        <p class="mono kicker">stage 0 · initialisation</p>
+        <h2 class="pro-title"><span data-name></span></h2>
+        <p class="pro-role" id="role"></p>
+        <p class="pro-line">Right now I am random noise. Train me.</p>
+        <button class="hold" id="hold" aria-label="Press and hold to start training">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" class="hold-track" /><circle cx="32" cy="32" r="29" class="hold-ring" id="holdRing" /></svg>
+          <span class="hold-dot"></span>
+        </button>
+        <p class="hold-label" id="holdLabel">Press and hold to start training</p>
+        <p class="scroll-cue" id="scrollCue">Training started. Scroll.</p>
+      </div>
+    </section>
+
+    <section class="ch" id="s1" data-vh="230">
+      <div class="panel">
+        <p class="mono kicker">stage 1 · data</p>
+        <h2 class="h" id="dataHead"></h2>
+        <div class="body" id="dataBody"></div>
+        <p class="meta" id="dataMeta"></p>
+      </div>
+    </section>
+
+    <section class="ch" id="s2">
+      <div class="panel">
+        <p class="mono kicker">stage 2 · features</p>
+        <h2 class="h" id="featHead"></h2>
+        <dl class="groups" id="groups"></dl>
+      </div>
+    </section>
+
+    <section class="ch" id="s3">
+      <div class="panel">
+        <p class="mono kicker">stage 3 · model</p>
+        <p class="count mono" id="projCount"></p>
+        <h2 class="h" id="projTitle"></h2>
+        <p class="meta" id="projMeta"></p>
+        <p class="body-p" id="projText"></p>
+        <p class="metric" id="projMetric"></p>
+        <p class="stack mono" id="projStack"></p>
+        <a class="link" id="projLink" target="_blank" rel="noopener">Open the project</a>
+      </div>
+    </section>
+
+    <section class="ch" id="s4">
+      <div class="panel">
+        <p class="mono kicker">stage 4 · training</p>
+        <h2 class="h" id="trainHead"></h2>
+        <ol class="stops" id="stops"></ol>
+      </div>
+    </section>
+
+    <section class="ch" id="s5" data-vh="230">
+      <div class="panel">
+        <p class="mono kicker">stage 5 · converged</p>
+        <h2 class="h" id="twinHead"></h2>
+        <ol class="principles" id="principles"></ol>
+      </div>
+    </section>
+
+    <section class="ch" id="s6" data-vh="200">
+      <div class="panel">
+        <p class="mono kicker">stage 6 · inference</p>
+        <h2 class="h" id="infHead"></h2>
+        <p class="body-p" id="infBody"></p>
+        <form class="prompt" id="prompt">
+          <label for="q" class="mono">prompt</label>
+          <textarea id="q" rows="3" placeholder="Hi Prem, I'd like to talk about…"></textarea>
+          <button type="submit" class="btn-solid">Send to the twin</button>
+        </form>
+        <p class="hint">Opens your email app, addressed to <a id="mail"></a></p>
+        <ul class="socials" id="socials"></ul>
+        <p class="credit" id="credit"></p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

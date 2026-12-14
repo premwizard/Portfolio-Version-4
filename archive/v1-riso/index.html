@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prem — portfolio</title>
+  <meta name="description" content="Portfolio of Prem, designer and developer. Interactive 3D work, websites and products." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div class="loader" id="loader">
+    <div class="loader-bars"><i></i><i></i><i></i></div>
+    <p class="loader-count"><span id="count">0</span></p>
+  </div>
+
+  <canvas id="gl" aria-hidden="true"></canvas>
+
+  <header class="nav" id="nav">
+    <a class="nav-logo" href="#hero" data-magnet><span id="navName">Prem</span><em>/ portfolio</em></a>
+    <nav>
+      <a href="#about" data-magnet>About</a>
+      <a href="#work" data-magnet>Work</a>
+      <a href="#journey" data-magnet>Journey</a>
+      <a href="#contact" class="nav-cta" data-magnet>Say hello</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HERO · blue field, a name built from blocks -->
+    <section class="sec hero" id="hero">
+      <div class="view" data-scene="hero"></div>
+      <div class="hero-copy">
+        <p class="hero-role reveal" id="heroRole"></p>
+        <p class="hero-intro reveal" id="heroIntro"></p>
+      </div>
+      <div class="hero-foot">
+        <span class="hero-loc" id="heroLoc"></span>
+        <span class="hero-hint">Move your cursor through the blocks <b>·</b> scroll to begin</span>
+      </div>
+    </section>
+
+    <!-- ABOUT · paper, a deck of printed cards -->
+    <section class="sec about" id="about">
+      <div class="about-grid">
+        <div class="about-text">
+          <h2 class="title reveal-lines" id="aboutHead"></h2>
+          <div id="aboutBody"></div>
+        </div>
+        <div class="view about-view" data-scene="about"></div>
+      </div>
+      <div class="marquee" aria-hidden="true"><div class="marquee-track" id="marquee"></div></div>
+    </section>
+
+    <!-- SKILLS · yellow, an orrery of tools -->
+    <section class="sec skills" id="skills">
+      <div class="view" data-scene="skills"></div>
+      <div class="skills-copy">
+        <h2 class="title reveal-lines" id="skillsHead"></h2>
+        <p class="skills-note">Drag to tilt the rings.</p>
+        <ul class="skills-list" id="skillsList"></ul>
+      </div>
+    </section>
+
+    <!-- WORK · pink, a crate of record sleeves -->
+    <section class="sec work" id="work">
+      <div class="sticky">
+        <div class="view" data-scene="work"></div>
+        <div class="work-head">
+          <h2 class="title">Selected work</h2>
+          <p class="work-count"><span id="workIdx">1</span> of <span id="workTotal">5</span>, keep scrolling to flip</p>
+        </div>
+        <article class="work-card" id="workCard">
+          <p class="work-meta"><span id="workKind"></span><span id="workYear"></span></p>
+          <h3 id="workTitle"></h3>
+          <p id="workText"></p>
+          <ul class="tags" id="workTags"></ul>
+          <a id="workLink" class="btn" href="#" data-magnet>View project</a>
+        </article>
+        <div class="work-dots" id="workDots"></div>
+      </div>
+    </section>
+
+    <!-- JOURNEY · paper, a contour map you fly over -->
+    <section class="sec journey" id="journey">
+      <div class="sticky">
+        <div class="view" data-scene="journey"></div>
+        <h2 class="title journey-title" id="journeyHead"></h2>
+        <div class="pins" id="pins"></div>
+        <div class="journey-bar"><i id="journeyFill"></i></div>
+      </div>
+    </section>
+
+    <!-- CONTACT · blue, one big key -->
+    <section class="sec contact" id="contact">
+      <div class="view" data-scene="contact"></div>
+      <div class="contact-copy">
+        <h2 class="contact-title">Got an idea that<br /><em>needs a third dimension?</em></h2>
+        <p class="contact-sub">Press the key, or write to me directly.</p>
+        <a class="contact-mail" id="mail" href="#" data-magnet></a>
+      </div>
+      <footer class="foot">
+        <ul id="socials"></ul>
+        <p>Built by hand with Three.js &amp; GSAP <span id="year"></span></p>
+      </footer>
+    </section>
+  </main>
+
+  <div class="cursor" id="cursor"><span></span></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
