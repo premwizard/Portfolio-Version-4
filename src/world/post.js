@@ -29,14 +29,14 @@ const FilmShader = {
 export function createPost(renderer, scene, camera) {
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.7, 0.92);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.6, 0.62);
   composer.addPass(bloom);
   const output = new OutputPass();
   composer.addPass(output);
   const film = new ShaderPass(FilmShader);
   composer.addPass(film);
   return {
-    composer, film,
+    composer, film, bloom,
     setSize(w, h) { composer.setSize(w, h); bloom.setSize(w, h); },
   };
 }

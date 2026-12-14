@@ -64,7 +64,7 @@ export function network(N, layers = [5, 9, 12, 9, 4]) {
 export const loss = (x, z) => 1.7 * (1 - Math.exp(-(x * x + z * z) / 13)) + 0.32 * Math.sin(x * 1.25) * Math.cos(z * 1.05) + 0.18 * Math.sin(x * 0.55 + z * 0.8) - 1.4;
 export function landscape(N, nCheckpoints) {
   // descend from a far corner
-  let x = 4.3, z = -3.9;
+  let x = 3.5, z = -3.1;
   const path = [];
   const h = 0.001;
   for (let k = 0; k < 900; k++) {
@@ -84,15 +84,20 @@ export function landscape(N, nCheckpoints) {
       pos.set([p.x + gauss() * 0.02, p.y + 0.03 + Math.abs(gauss()) * 0.02, p.z + gauss() * 0.02], i * 3);
       trail[i] = i / trailN;
     } else {
-      const px = (rnd() * 2 - 1) * 5.6, pz = (rnd() * 2 - 1) * 5.6;
+      const px = (rnd() * 2 - 1) * 4.3, pz = (rnd() * 2 - 1) * 4.3;
       pos.set([px, loss(px, pz), pz], i * 3);
       trail[i] = -1;
     }
   }
   const checkpoints = [];
+  // evenly spaced along the path's length, not its steps (descent slows near the minimum)
+  const cum = [0];
+  for (let k = 1; k < path.length; k++) cum.push(cum[k - 1] + path[k].distanceTo(path[k - 1]));
+  const total = cum[cum.length - 1];
   for (let c = 0; c < nCheckpoints; c++) {
-    const f = Math.pow((c + 1) / nCheckpoints, 0.7) * (path.length - 1);
-    checkpoints.push(path[Math.floor(f)].clone());
+    const target = total * (0.1 + 0.9 * (nCheckpoints === 1 ? 1 : c / (nCheckpoints - 1)));
+    let k = 0; while (k < cum.length - 1 && cum[k] < target) k++;
+    checkpoints.push(path[k].clone());
   }
   return { pos, trail, path, checkpoints };
 }
@@ -139,7 +144,7 @@ export function bustSDF(x, y, z) {
 }
 
 export function bust(N) {
-  const pos = new Float32Array(N * 3);
+  const pos = new Float32Array(N * 3), nrm = new Float32Array(N * 3);
   const g = (x, y, z) => {
     const e = 0.003;
     v.set(bustSDF(x + e, y, z) - bustSDF(x - e, y, z), bustSDF(x, y + e, z) - bustSDF(x, y - e, z), bustSDF(x, y, z + e) - bustSDF(x, y, z - e));
@@ -155,8 +160,9 @@ export function bust(N) {
     if (!face && rnd() > (y < -1.2 ? 0.35 : 0.6)) continue;
     for (let k = 0; k < 2; k++) { const dd = bustSDF(x, y, z); const n = g(x, y, z); x -= n.x * dd; y -= n.y * dd; z -= n.z * dd; }
     pos.set([x, y, z], i * 3);
+    const n = g(x, y, z); nrm.set([n.x, n.y, n.z], i * 3);
     i++;
   }
   for (; i < N; i++) pos.set([0, 0, 0], i * 3); // never reached in practice
-  return { pos };
+  return { pos, nrm };
 }

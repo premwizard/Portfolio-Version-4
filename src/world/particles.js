@@ -5,13 +5,13 @@ import { embedding, network, landscape, bust } from './shapes.js';
 // the two stages either side of uStage, each particle a little early or late,
 // so shapes dissolve and re-form rather than cross-fade.
 const vert = /* glsl */ `
-  attribute vec3 aEmbed, aNet, aLoss, aTwin;
+  attribute vec3 aEmbed, aNet, aLoss, aTwin, aTwinN;
   attribute vec4 aRand;    // x,y,z: random, w: arrival delay
   attribute vec4 aInfo;    // x: cluster, y: edge id (-1 = node), z: edge t, w: trail position (-1 = none)
   uniform float uTime, uStage, uPixel, uProject, uEdges, uDark, uHold, uActiveCluster;
   uniform vec3 uMouse; uniform float uMouseOn;
   uniform mat4 uTwinMatrix;
-  varying float vAlpha, vAccent, vBright;
+  varying float vAlpha, vAccent, vBright, vShade;
 
   float h11(float n){ return fract(sin(n) * 43758.5453); }
 
@@ -63,6 +63,11 @@ const vert = /* glsl */ `
     if (aInfo.w >= 0.) acc = max(acc, near4);
     if (aInfo.x == uActiveCluster) acc = max(acc, near2 * .9);
     vAccent = acc;
+    // sculpt the twin: light each particle by its surface normal
+    vec3 n = normalize(mat3(uTwinMatrix) * aTwinN);
+    float lit = .18 + .82 * pow(max(dot(n, normalize(vec3(-.45, .55, .7))), 0.), 1.4) + .25 * pow(max(dot(n, vec3(.8, .1, -.4)), 0.), 3.);
+    float twinW = smoothstep(4.4, 5., uStage);
+    vShade = mix(1., lit, twinW);
 
     vec4 world = modelMatrix * vec4(p, 1.);
     // the cursor parts the particles
@@ -72,7 +77,7 @@ const vert = /* glsl */ `
 
     vec4 mv = viewMatrix * world;
     gl_Position = projectionMatrix * mv;
-    float size = mix(1., 1.8, acc) * (.7 + aRand.z * .7);
+    float size = mix(1., 1.8, acc) * (.7 + aRand.z * .7) * (1. + .5 * near4);
     gl_PointSize = size * uPixel * (5.5 / -mv.z);
     float depth = smoothstep(26., 4., -mv.z);
     vAlpha = mix(.18, .85, depth) * (.55 + aRand.x * .45);
@@ -82,13 +87,13 @@ const vert = /* glsl */ `
 
 const frag = /* glsl */ `
   uniform vec3 uInk, uGlow, uAccent; uniform float uDark;
-  varying float vAlpha, vAccent, vBright;
+  varying float vAlpha, vAccent, vBright, vShade;
   void main(){
     vec2 c = gl_PointCoord - .5;
     float d = length(c);
     if (d > .5) discard;
     float soft = smoothstep(.5, .1, d);
-    vec3 base = mix(uInk, uGlow * (.7 + vBright * .6), uDark);
+    vec3 base = mix(uInk, uGlow * (.55 + vBright * .5) * vShade, uDark);
     vec3 col = mix(base, uAccent * (1. + uDark * .8), vAccent);
     gl_FragColor = vec4(col, soft * mix(vAlpha, 1., vAccent * .7));
   }
@@ -112,6 +117,7 @@ export class Particles {
     geo.setAttribute('aNet', new THREE.BufferAttribute(NET.pos, 3));
     geo.setAttribute('aLoss', new THREE.BufferAttribute(L.pos, 3));
     geo.setAttribute('aTwin', new THREE.BufferAttribute(B.pos, 3));
+    geo.setAttribute('aTwinN', new THREE.BufferAttribute(B.nrm, 3));
     const rand = new Float32Array(N * 4), info = new Float32Array(N * 4);
     for (let i = 0; i < N; i++) {
       rand.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4);
