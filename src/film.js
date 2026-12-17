@@ -105,15 +105,15 @@ float fbm(vec3 p){ return N(p).r * .5 + N(p * 2.07).g * .3 + N(p * 4.3).b * .2; 
 float clouds(vec3 p){
   vec3 q = p * .34 + vec3(uTime * .03, uTime * .006, -uTime * .02);     // rolling slowly
   vec3 w = N(q * .6).rgb - .5;
-  float billow = 1. - abs(N(q * 3.3 + w * 2.).a * 2. - 1.);              // rounded, cauliflower lumps
-  float d = fbm(q + w * 1.3) + billow * .2 + N(q * 7.1 + w * 3.).b * .08 - .43;
+  float billow = 1. - abs(N(q * 4.2 + w * 2.).a * 2. - 1.);              // rounded, cauliflower lumps
+  float d = fbm(q + w * 1.3) + billow * .28 + N(q * 8.3 + w * 3.).b * .13 - .5;
   // until the clouds part, a dense bank hides the name
-  d += (1. - uReveal) * .65 * smoothstep(2.6, .2, length(p.xy * vec2(.42, 1.))) * smoothstep(-1.4, .3, p.z) * smoothstep(3.4, 1.2, p.z);
+  d += (1. - uReveal) * .9 * smoothstep(2.6, .2, length(p.xy * vec2(.42, 1.))) * smoothstep(-1.4, .3, p.z) * smoothstep(3.4, 1.2, p.z);
   d -= smoothstep(2.6, 4.2, p.y) * .4 + smoothstep(-2.2, -3.6, p.y) * .4;  // a ceiling and a floor
   // the clouds part around the name and along the camera's path
   float r = length(vec2(p.x * .4, (p.y - .05) * 1.05));
   float open = uReveal * smoothstep(-1.6, -.4, p.z) * (1. - smoothstep(.55 + .6 * uReveal, 1.9 + .9 * uReveal, r + (N(p * .7).a - .5) * .9));
-  return (d - open * .9) * 3.;
+  return (d - open * .9) * 4.5;   // firmer edges: clouds with shape, not fog
 }
 
 // ── the name: the distance field, extruded and bevelled ──
@@ -178,16 +178,18 @@ void main(){
       float powder = 1. - exp(-d * 1.8);                                        // dense cores stay dark; edges glow
       float sky = mix(.35, 1., smoothstep(-2., 3., p.y));                       // undersides darker than tops
       float fd = length(p - uFlashPos);
-      vec3 c = vec3(.012, .014, .02) * sky
-             + vec3(.46, .51, .62) * shadow * powder * sky * .78                                   // moonlit tops and edges
+      vec3 c = vec3(.006, .007, .011) * sky
+             + vec3(.46, .51, .62) * pow(shadow, 1.4) * powder * sky * 1.25                                   // moonlit tops and edges
              + vec3(.5, .55, .66) * pow(shadow, 3.) * (1. - powder) * sky * .14                    // silver where thin edges catch the moon
              + vec3(.82, .86, 1.) * uFlash * (3.3 / (1. + fd * fd * 1.3) + .04) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
-      float a = 1. - exp(-d * dt * 2.6);
+      float a = (1. - exp(-d * dt * 2.6)) * smoothstep(.4, 2.2, s);   // no fog right in front of the lens
       col += T * a * c;
       T *= 1. - a;
     }
     s += dt;
   }
+
+  if (T < .02) T = 0.;   // fully clouded: nothing behind (bright steel highlights must not bleed through)
 
   // 3. what lies beyond: the steel name, or the dark sky
   vec3 far;
@@ -354,10 +356,13 @@ function shot(t, rel) {
   if (rel > 0) {   // scrolled: the clouds roll back over the name and the camera flies on into the storm
     s.reveal *= 1 - ease(Math.min(1, rel / 0.9));
     s.cam = mix3(s.cam, [0, 0.05, 2.2], ease(Math.min(1, rel / 1.2)));
-    const far = Math.max(0, rel - 1);
-    s.cam[2] -= far * 0.9; s.cam[1] += far * 0.12; s.cam[0] += Math.sin(far * 0.7) * 0.4;
-    s.tgt = [s.cam[0] * 0.5, s.cam[1] - 0.05, s.cam[2] - 4];
-    s.exposure *= 1 - 0.15 * ease(Math.min(1, rel));
+    if (rel > 1.3) {
+      // the name is gone: the clouds part again into a lit canyon, and the camera drifts through it with the page
+      const far = rel - 1.3;
+      s.reveal = 0.95 * ease(far / 0.7);
+      s.cam = mix3(s.cam, [Math.sin(far * 0.5) * 0.5, 0.1 + Math.sin(far * 0.37) * 0.15, 4.4], ease(far / 0.7));
+      s.tgt = [Math.sin(far * 0.5 + 0.6) * 0.8, 0.15 + Math.sin(far * 0.3) * 0.25, 0];
+    }
   }
   return s;
 }
@@ -396,6 +401,7 @@ function frame(now) {
   role.classList.toggle('on', t > 14 && rel < 0.04);
   hint.classList.toggle('on', t > 16 && rel < 0.04);
 
+  if (rel > 1.2) { requestAnimationFrame(frame); return; }   // storm hidden behind the black sections: don't draw
   const s = shot(t, rel), L = lightning(t);
   const jolt = t > 10 ? Math.exp(-(t - 10) * 5) * 0.035 : 0;   // the camera jolts as the strike hits
   s.cam = s.cam.map((v, i) => v + Math.sin(t * (53 + i * 17)) * jolt);
