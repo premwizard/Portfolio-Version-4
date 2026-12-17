@@ -129,14 +129,20 @@ vec3 nameNormal(vec3 p){
   return normalize(vec3(sdName(p + e.xyy) - sdName(p - e.xyy), sdName(p + e.yxy) - sdName(p - e.yxy), sdName(p + e.yyx) - sdName(p - e.yyx)));
 }
 
-// one layer of rain: each drop its own length, brightness and place; blur softens the near ones
-float rain(vec2 uv, float sc, float sp, float blur){
-  uv = mat2(.99, .14, -.14, .99) * uv;
-  vec2 g = uv * vec2(sc, sc * .1) + vec2(0., uTime * sp), id = floor(g), f = fract(g);
-  float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 91.7);
-  float len = .25 + h2 * .6, y0 = fract(h * 37.1) * (1. - len), x = .15 + .7 * fract(h * 17.3);
-  float streak = smoothstep(blur, 0., abs(f.x - x)) * smoothstep(y0, y0 + len * .35, f.y) * smoothstep(y0 + len, y0 + len * .55, f.y);
-  return step(.78, h) * streak * (.4 + .6 * h2);
+// one layer of rain. Drops are a pixel or two wide (not soft smears), fall at real speed,
+// brighter at the head, and the wind gusts the slant. w: width in pixels, lk: streak length, dens: how many
+float rain(vec2 uv, float sc, float v, float w, float lk, float dens){
+  float slant = .12 + .05 * sin(uTime * .21) + .025 * sin(uTime * 1.3 + uv.y);
+  uv.x += uv.y * slant;
+  float cy = 1. / (sc * .08);                                      // cell height, in screen units
+  vec2 g = vec2(uv.x * sc, (uv.y + uTime * v) / cy), id = floor(g), f = fract(g);
+  float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 91.7), h3 = fract(h * 53.3);
+  float len = (.25 + .55 * h2) * lk, y0 = h3 * (1. - len), x = .2 + .6 * fract(h * 17.3);
+  float px = abs(f.x - x) / sc * uRes.y;                           // distance from the drop in pixels
+  float core = smoothstep(w, w * .3, px);
+  float a = (f.y - y0) / len;                                      // 0 at the head (falling down), 1 at the tail
+  float body = step(0., a) * step(a, 1.) * smoothstep(0., .06, a) * pow(1. - clamp(a, 0., 1.), 1.4);
+  return step(1. - dens, h) * core * body * (.35 + .65 * h2);
 }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 
@@ -170,9 +176,10 @@ void main(){
       float powder = 1. - exp(-d * 1.8);                                        // dense cores stay dark; edges glow
       float sky = mix(.35, 1., smoothstep(-2., 3., p.y));                       // undersides darker than tops
       float fd = length(p - uFlashPos);
-      vec3 c = vec3(.006, .007, .011) * sky
-             + vec3(.42, .47, .58) * shadow * powder * sky * .42                                  // moonlit tops and edges
-             + vec3(.82, .88, 1.) * uFlash * (3.2 / (1. + fd * fd * 1.6)) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
+      vec3 c = vec3(.01, .012, .018) * sky
+             + vec3(.46, .51, .62) * shadow * powder * sky * .6                                   // moonlit tops and edges
+             + vec3(.5, .55, .66) * pow(shadow, 3.) * (1. - powder) * sky * .12                    // silver where thin edges catch the moon
+             + vec3(.82, .86, 1.) * uFlash * (3.4 / (1. + fd * fd * 1.1) + .12) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
       float a = 1. - exp(-d * dt * 2.6);
       col += T * a * c;
       T *= 1. - a;
@@ -207,7 +214,7 @@ void main(){
                  + uIdle * (.35 + .65 * pow(.5 + .5 * sin(uTime * 1.7 - dist * 3.), 3.));
     far += vec3(.45, .75, 1.) * vein * face * energy * 2.2;
   } else {
-    far = mix(vec3(.006, .007, .01), vec3(.03, .034, .045), smoothstep(-.4, .8, rd.y)) + vec3(.6, .65, .8) * uFlash * .02;
+    far = mix(vec3(.008, .009, .013), vec3(.045, .05, .065), smoothstep(-.4, .8, rd.y)) + vec3(.6, .65, .8) * uFlash * .02;
   }
   col += T * far;
 
@@ -225,12 +232,15 @@ void main(){
       vec2 a = uBranch[i], b = uBranch[i + 1], pa = uv - a, ba = b - a;
       bb = min(bb, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)));
     }
-    col += vec3(.78, .86, 1.) * uBoltI * (smoothstep(.0024, 0., bd) * 3. + .004 / (bd + .007)
-                                         + (smoothstep(.0014, 0., bb) * 1.6 + .0016 / (bb + .006)) * .8);
+    col += uBoltI * (vec3(.92, .95, 1.) * (smoothstep(.0022, 0., bd) * 3.4 + smoothstep(.0012, 0., bb) * 1.6)   // white-hot core
+                   + vec3(.62, .7, 1.) * (.004 / (bd + .006) + .0014 / (bb + .005))                                 // the air glowing round it
+                   + vec3(.5, .5, .9) * (.02 / (bd + .05) + .006 / (bb + .05)) * .35);                              // wide violet halo
   }
   // rain, in three depths, catching the light when it flashes
-  float drops = rain(uv, 150., 4.2, .06) * .05 + rain(uv + .31, 85., 3.4, .07) * .07 + rain(uv + .67, 44., 2.6, .1) * .08 + rain(uv + .13, 19., 1.7, .26) * .05;
-  col += vec3(.55, .6, .7) * drops * (.55 + uFlash * 7.) * uRain;
+  float drops = rain(uv, 260., 1.0, .9, 1., .45) * .07 + rain(uv + .31, 140., 1.45, 1.2, .8, .32) * .09
+              + rain(uv + .67, 70., 2.1, 1.8, .55, .22) * .11 + rain(uv + .13, 30., 3.2, 3.2, .3, .12) * .1;
+  float back = dot(col, vec3(.3, .5, .2));                       // drops show up where the sky behind them is lit
+  col += vec3(.62, .67, .78) * drops * (.45 + back * 5. + uFlash * 8.) * uRain;
   col += vec3(.012, .014, .02) * smoothstep(.15, -.6, uv.y) * uRain;      // mist where the rain hangs low
 
   col = aces(col * uExposure);
@@ -309,14 +319,21 @@ function project(P, cam, tgt, fov) {
   const f = norm(sub(tgt, cam)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f), d = sub(P, cam), z = dot(d, f);
   return z < 0.1 ? null : [dot(d, r) * fov / z, dot(d, u) * fov / z];
 }
+// a real strike: a faint leader steps down for ~70 ms, then the return stroke flashes and flickers unevenly
 function lightning(t) {
-  let best = 0, pos = [0, 0, -3];
-  for (const [at, x, y, z, k] of STRIKES.concat(extra)) {
+  let best = 0, pos = [0, 0, -3], sheet = false, first = 0;
+  const all = STRIKES.concat(extra);
+  for (const [at, x, y, z, k, noBolt] of all) {
     if (t < at || t > at + 1.2) continue;
-    const v = k * Math.exp(-(t - at) * 9) * (0.85 + 0.15 * Math.sin((t - at) * 90));
-    if (v > best) { best = v; pos = [x, y, z]; }
+    const a = t - at;
+    const v = k * Math.exp(-a * 8) * (0.7 + 0.18 * Math.sin(a * 97) + 0.12 * Math.sin(a * 211 + x));
+    if (v > best) { best = v; pos = [x, y, z]; sheet = !!noBolt; }
   }
-  return { flash: best, pos, key: pos.join(',') };
+  // when did this bolt's first stroke start? the leader grows from then
+  for (const [at, x, y, z] of all) if (x === pos[0] && y === pos[1] && z === pos[2] && at <= t && t - at < 1.5) { first = at; break; }
+  const lead = Math.min(1, (t - first) / 0.07);
+  if (lead < 1) best *= 0.12;
+  return { flash: best, pos, key: pos.join(','), sheet, lead };
 }
 
 function shot(t, rel) {
@@ -338,7 +355,7 @@ function shot(t, rel) {
     const far = Math.max(0, rel - 1);
     s.cam[2] -= far * 0.9; s.cam[1] += far * 0.12; s.cam[0] += Math.sin(far * 0.7) * 0.4;
     s.tgt = [s.cam[0] * 0.5, s.cam[1] - 0.05, s.cam[2] - 4];
-    s.exposure *= 1 - 0.35 * ease(Math.min(1, rel));
+    s.exposure *= 1 - 0.15 * ease(Math.min(1, rel));
   }
   return s;
 }
@@ -352,6 +369,7 @@ function start() {
   document.body.classList.remove('open'); void document.body.offsetWidth;
   for (const el of [credit, role, hint]) el.classList.remove('on');
 }
+addEventListener('replay', () => { scrollTo({ top: 0, behavior: 'instant' }); start(); });
 // how far down the page we are, in screen heights (0 = the title shot)
 const progress = () => scrollY / innerHeight;
 addEventListener('keydown', (e) => { if ((e.key === 'r' || e.key === 'R') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { scrollTo(0, 0); start(); } });
@@ -365,7 +383,10 @@ function frame(now) {
   // distant strikes now and then, once the name is out
   if (t > 17 && !extra.some((e) => e[0] > t - 6)) {
     const at = t + 1 + Math.random() * 4, x = (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 2);
-    extra = [[at, x, 1.5 + Math.random(), -3.5, 0.25 + Math.random() * 0.25], [at + 0.15, x, 2, -3.5, 0.2]];
+    const y = 1.5 + Math.random();
+    if (Math.random() < 0.55) extra = [[at, x, y, -3.5, 0.3 + Math.random() * 0.25], [at + 0.11, x, y, -3.5, 0.2], [at + 0.27, x, y, -3.5, 0.24]];
+    else { const sx = (Math.random() - 0.5) * 8, sy = 1 + Math.random() * 1.8;   // sheet lightning: the cloud lights from inside, no bolt
+      extra = [[at, sx, sy, -4, 0.35, 1], [at + 0.08, sx + 0.6, sy, -4, 0.25, 1], [at + 0.2, sx - 0.4, sy + 0.3, -4, 0.3, 1], [at + 0.45, sx, sy, -4, 0.15, 1]]; }
   }
   // titles
   if (t > 0.3) document.body.classList.add('open');
@@ -386,12 +407,13 @@ function frame(now) {
   L.flash *= calm;
   gl.uniform1f(U.uFlash, L.flash); gl.uniform3fv(U.uFlashPos, L.pos);
   // the bolt, projected through the same lens as the shader
-  const pts = L.flash > 0.04 ? boltFor(L.key, L.pos).map((P) => project(P, s.cam, tgt, s.fov)) : [];
+  let pts = L.flash > 0.004 && !L.sheet ? boltFor(L.key, L.pos).map((P) => project(P, s.cam, tgt, s.fov)) : [];
+  if (pts.length && L.lead < 1) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * L.lead)));   // the leader still stepping down
   const ok = pts.length && pts.every(Boolean);
-  gl.uniform1f(U.uBoltI, ok ? Math.min(1, L.flash * 1.6) : 0);
+  gl.uniform1f(U.uBoltI, ok ? (L.lead < 1 ? 0.35 : Math.min(1, L.flash * 1.6)) : 0);
   if (ok) {
     gl.uniform2fv(U['uBolt[0]'], new Float32Array(pts.flat())); gl.uniform1f(U.uBoltN, pts.length);
-    const br = boltFor(L.key, L.pos).branch.map((P) => project(P, s.cam, tgt, s.fov));
+    const br = L.lead < 1 ? [null] : boltFor(L.key, L.pos).branch.map((P) => project(P, s.cam, tgt, s.fov));
     if (br.every(Boolean)) { gl.uniform2fv(U['uBranch[0]'], new Float32Array(br.flat())); gl.uniform1f(U.uBranchN, br.length); } else gl.uniform1f(U.uBranchN, 0);
   }
   // the charge in the steel after the strike, and its slow pulse afterwards

@@ -105,3 +105,22 @@ function onScroll() {
 addEventListener('scroll', onScroll, { passive: true });
 addEventListener('resize', onScroll);
 onScroll();
+
+// ── liquid-glass lens map: pushes the backdrop inward near the rounded edges, like a thick glass pill ──
+(function lens() {
+  const W = 150, H = 50, R = 25, EDGE = 16, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d'), img = x.createImageData(W, H);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    // signed distance to the pill's edge, and the direction to its centre line
+    const px = i + 0.5 - W / 2, py = j + 0.5 - H / 2, qx = Math.max(Math.abs(px) - (W / 2 - R), 0);
+    const len = Math.hypot(qx, py) || 1, d = R - len;                // depth inside the edge
+    const k = Math.pow(Math.max(0, 1 - d / EDGE), 2);                // strong at the rim, none in the middle
+    const nx = (qx / len) * Math.sign(px), ny = py / len, o = (i + j * W) * 4;
+    img.data[o] = 128 - nx * k * 127; img.data[o + 1] = 128 - ny * k * 127; img.data[o + 2] = 128; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  document.getElementById('lens-map').setAttribute('href', c.toDataURL());
+})();
+document.getElementById('go-down').addEventListener('click', () => document.getElementById('about').scrollIntoView({ behavior: 'smooth' }));
+document.getElementById('go-replay').addEventListener('click', () => dispatchEvent(new Event('replay')));
