@@ -3,7 +3,6 @@ import Lenis from 'lenis';
 import * as C from './content.js';
 import { World } from './world/vital.js';
 import { createPost } from './world/post.js';
-import { Sound } from './sound.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -73,6 +72,8 @@ fill();
 const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const world = new World(renderer, C);
 const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 400);
 const post = createPost(renderer, world.scene, camera, { bloom: [0.55, 0.5, 0.9], vignette: 0.22, grain: 0.02 });
@@ -128,10 +129,9 @@ function onScroll(y) {
   goal.scatter += extraScatter;
   // each new chapter lands with a pulse: particles burst, the ring flares, a wave runs over the dunes
   const sec = Math.round(story);
-  if (sec !== activeSec && introDone) { activeSec = sec; burst = 1; waveStart = clock.elapsedTime; sound.tick(); }
+  if (sec !== activeSec && introDone) { activeSec = sec; burst = 1; waveStart = clock.elapsedTime; }
   document.body.classList.toggle('scrolled', y > 40);
   $$('.nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${sections[i].id}`));
-  sound.setProgress(story / KF.length);
 }
 
 function sectionContent(id, q) {
@@ -140,7 +140,7 @@ function sectionContent(id, q) {
     const n = C.levels.items.length, f = smooth(0.08, 0.9, q) * n;
     const k = Math.min(n - 1, Math.floor(f * 0.9999));
     $$('.lv-rail i').forEach((el, j) => (el.style.transform = `scaleX(${clamp01(f - j)})`));
-    if (k !== levelIdx) { levelIdx = k; $$('.lv-item').forEach((el, j) => el.classList.toggle('on', j === k)); burst = Math.max(burst, 0.6); sound.tick(); }
+    if (k !== levelIdx) { levelIdx = k; $$('.lv-item').forEach((el, j) => el.classList.toggle('on', j === k)); burst = Math.max(burst, 0.6); }
     if (q > 0 && q < 1) { extraDissolve = 0.5 * smooth(0.1, 0.9, q); extraScatter = 0; }
   } else if (id === 'statement') {
     const ws = $$('.st-text .w');
@@ -162,7 +162,7 @@ function setTab(k) {
   tabIdx = k;
   $$('.tk-tabs button').forEach((b, j) => { b.classList.toggle('on', j === k); b.setAttribute('aria-selected', j === k); });
   $$('.tk-pane').forEach((el, j) => el.classList.toggle('on', j === k));
-  if (!first) { burst = Math.max(burst, 0.5); sound.tick(); }
+  if (!first) burst = Math.max(burst, 0.5);
 }
 
 // ── Smooth scroll ──
@@ -180,14 +180,6 @@ $('.tk-tabs').addEventListener('click', (e) => {
   const m = secMetrics.find((s) => s.el.id === 'toolkit');
   const n = C.skills.groups.length, k = +b.dataset.i;
   lenis.scrollTo(m.top + (m.h - innerHeight) * (0.06 + (0.84 * (k + 0.5)) / n), { duration: 1.2 });
-});
-
-// ── Sound ──
-const sound = new Sound();
-const sndBtn = $('#snd');
-sndBtn.addEventListener('click', () => {
-  if (!sound.ctx) sound.start(); else sound.setOn(!sound.on);
-  sndBtn.classList.toggle('on', sound.on);
 });
 
 // ── Pointer: a lagging cursor ring, camera parallax, and a field that parts the particles ──
@@ -218,32 +210,34 @@ function resize() {
 addEventListener('resize', resize);
 
 // ── Loader and entry ──
+// development switches: ?skip goes straight past the loader and intro, ?at=levels&q=0.5 opens part-way into a section
+const DEV = new URLSearchParams(location.search);
 const loader = $('#loader'), ldN = $('#ld-n'), ldBar = $('#ld-bar'), ldRing = $('#ld-ring');
 let shown = 0, loaded = 0, ready = false, enterAt = -1, introDone = false;
 function loaderTick() {
-  shown = Math.min(loaded * 100, shown + (loaded * 100 - shown) * 0.08 + 0.4);
+  shown = DEV.has('skip') ? loaded * 100 : Math.min(loaded * 100, shown + (loaded * 100 - shown) * 0.08 + 0.4);
   ldN.textContent = Math.floor(shown);
   ldBar.style.width = `${shown}%`;
   ldRing.style.strokeDashoffset = 1 - shown / 100;
-  if (loaded >= 1 && shown >= 99.5) { ready = true; ldN.textContent = '100'; loader.classList.add('ready'); }
+  if (loaded >= 1 && shown >= 99.5) { ready = true; ldN.textContent = '100'; loader.classList.add('ready'); setTimeout(enter, DEV.has('skip') ? 0 : 600); }
 }
-world.loadFigure('/models/xbot.glb', (p) => (loaded = Math.max(loaded, p * 0.98)))
+world.loadFigure('/models/human.glb', (p) => (loaded = Math.max(loaded, p * 0.98)))
   .then(() => document.fonts.ready)
   .then(() => { world.buildWordmark(); loaded = 1; })   // redraw the wordmark in the loaded font
   .catch((e) => { console.error(e); loaded = 1; });
 
-$$('[data-enter]').forEach((b) => b.addEventListener('click', () => {
-  if (b.dataset.enter === 'sound') { sound.start(); sndBtn.classList.add('on'); }
+// no enter buttons: the site goes in by itself once loading finishes
+function enter() {
   loader.classList.add('out');
   document.body.classList.remove('is-loading');
-  enterAt = clock.elapsedTime;
+  enterAt = clock.elapsedTime - (DEV.has('skip') ? 30 : 0);
   measure();
-}));
+}
 
 // ── Frame loop ──
 const clock = new THREE.Clock();
 const state = { mouse: mouseW };
-const SLOW = Math.max(1, +new URLSearchParams(location.search).get('slow') || 1); // ?slow=6 plays the intro in slow motion
+const SLOW = Math.max(1, +DEV.get('slow') || 1); // ?slow=6 plays the intro in slow motion
 function frame() {
   const dtRaw = Math.min(clock.getDelta(), 0.1), dt = Math.min(dtRaw, 0.05), t = clock.elapsedTime;
   lenis.raf(t * 1000);
@@ -260,6 +254,7 @@ function frame() {
     introDone = true; burst = 1; activeSec = 0;
     document.body.classList.add('intro-done');
     lenis.start();
+    if (DEV.get('at')) lenis.scrollTo(`#${DEV.get('at')}`, { immediate: true, offset: innerHeight * (+DEV.get('q') || 0.5) });
     onScroll(lenis.scroll);
   }
   if (T > 3.4 && waveStart === -100) waveStart = t;

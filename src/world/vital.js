@@ -39,6 +39,123 @@ function glowTexture(stops) {
   return new THREE.CanvasTexture(c);
 }
 
+const FIG_SCALE = 0.91;          // the avatar is 1.75 m; this keeps the framing the scene was composed for
+const PARTICLE_DENSITY = 52000;  // particles per square metre of skin and cloth
+
+// The avatar's own textures, plus the scene's dissolve, scan-line reveal and a soft glass rim
+function humanMaterial(src, U, skin) {
+  const m = new THREE.MeshPhysicalMaterial({
+    map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap,
+    color: src.color, roughness: skin ? 0.55 : src.roughness, metalness: src.metalness,
+    alphaTest: src.alphaTest, transparent: src.transparent, side: src.side,
+    sheen: skin ? 0.25 : 0.7, sheenRoughness: 0.5, sheenColor: new THREE.Color(skin ? '#ffd8c4' : '#dfe9ff'),
+    clearcoat: skin ? 0.06 : 0, clearcoatRoughness: 0.5,
+  });
+  if (src.normalScale) m.normalScale.copy(src.normalScale);
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, U);
+    s.vertexShader = 'varying vec3 vWPos;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    s.fragmentShader = 'varying vec3 vWPos;\nuniform float uDissolve, uReveal, uTime;\n' + NOISE3 + s.fragmentShader
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        if (vWPos.y > uReveal) discard;
+        float dn = vnoise(vWPos * 7. + vec3(0., -uTime * .35, 0.)) * .65 + vnoise(vWPos * 19.) * .35;
+        float thr = uDissolve * 1.2 - .1;
+        if (dn < thr) discard;
+        float edge = (1. - smoothstep(0., .07, dn - thr)) * step(.01, uDissolve);
+        edge = max(edge, (1. - smoothstep(0., .09, uReveal - vWPos.y)) * step(uReveal, 2.6) * 1.6);`)
+      .replace('#include <dithering_fragment>', `
+        float fres = pow(1. - abs(dot(normalize(normal), normalize(vViewPosition))), 2.6);
+        float lines = smoothstep(.9, 1., sin(vWPos.y * 160. - uTime * 3.)) * .03;
+        gl_FragColor.rgb += vec3(.72, .86, 1.) * (fres * ${skin ? '.22' : '.32'} + lines) + vec3(.85, .95, 1.) * edge * 2.2;
+        ${skin ? 'gl_FragColor.rgb += vec3(.55, .16, .1) * fres * .12;  // light through the skin at the edges' : ''}
+        #include <dithering_fragment>`);
+  };
+  return m;
+}
+
+// Moves the avatar by code: breathing, a slow shift of weight, a wandering gaze and glancing eyes,
+// and the arms opening out wide. Every turn is given in the figure's own space, so it works for any rig.
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+class Rig {
+  constructor(root) {
+    this.root = root;
+    this.b = {};
+    root.traverse((o) => { if (o.isBone) this.b[o.name.replace(/^mixamorig:?/, '')] = o; });
+    this.rest = new Map();
+    Object.values(this.b).forEach((o) => this.rest.set(o, { q: o.quaternion.clone(), p: o.position.clone() }));
+    this.gaze = { x: 0, y: 0, tx: 0, ty: 0, next: 0 };
+  }
+
+  // rotate a bone by an angle about an axis in figure space
+  turn(bone, axis, angle) {
+    if (!bone || !angle) return;
+    const P = bone.parent.getWorldQuaternion(_q1), F = this.root.getWorldQuaternion(_q2);
+    const local = _v1.copy(axis).applyQuaternion(F).applyQuaternion(P.invert());
+    bone.quaternion.premultiply(_q3.setFromAxisAngle(local, angle));
+  }
+
+  // swing a bone so that it points along dir (figure space)
+  aim(bone, child, dir) {
+    if (!bone || !child) return;
+    const from = child.getWorldPosition(_v2).sub(bone.getWorldPosition(_v1)).normalize();
+    const to = _v3.copy(dir).normalize().applyQuaternion(this.root.getWorldQuaternion(_q1));
+    const R = _q2.setFromUnitVectors(from, to);
+    const P = bone.parent.getWorldQuaternion(_q3);
+    bone.quaternion.premultiply(P).premultiply(R).premultiply(P.invert());
+  }
+
+  pose(t, dt, open) {
+    const b = this.b, up = 1 - open, sin = Math.sin;
+    this.rest.forEach((r, o) => { o.quaternion.copy(r.q); o.position.copy(r.p); });
+    const lerp3 = (a, c, k) => _v4.set(a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k, a[2] + (c[2] - a[2]) * k);
+
+    // breathing, and the weight drifting from one foot to the other
+    const br = sin(t * 1.35), sway = sin(t * 0.42);
+    b.Hips.position.x += sway * 0.012 * up;
+    b.Hips.position.y -= Math.abs(sway) * 0.004 * up;
+    this.turn(b.Hips, Z, sway * 0.03 * up);
+    this.turn(b.Spine, Z, -sway * 0.034 * up);
+    this.turn(b.Spine1, X, -br * 0.012);
+    this.turn(b.Spine2, X, -br * 0.018 + 0.03 * up);
+    this.turn(b.LeftShoulder, Z, br * 0.018);
+    this.turn(b.RightShoulder, Z, -br * 0.018);
+
+    // legs: planted, a little apart; wider when the arms open
+    for (const [L, sx] of [['Left', 1], ['Right', -1]]) {
+      const lean = sway * 0.03 * sx * up;
+      this.aim(b[L + 'UpLeg'], b[L + 'Leg'], lerp3([0.06 * sx - lean, -1, 0.01], [0.34 * sx, -1, 0], open));
+      this.aim(b[L + 'Leg'], b[L + 'Foot'], lerp3([0.06 * sx - lean, -1, -0.03], [0.34 * sx, -1, 0], open));
+    }
+
+    // arms: hanging loose with a soft bend at the elbow, or held out wide
+    for (const [L, sx] of [['Left', 1], ['Right', -1]]) {
+      const swing = sin(t * 0.42 + (sx > 0 ? 0 : 1.2)) * 0.03 * up;
+      this.aim(b[L + 'Arm'], b[L + 'ForeArm'], lerp3([0.14 * sx, -1, 0.02 + swing], [sx, 0.06 + br * 0.01, -0.02], open));
+      this.aim(b[L + 'ForeArm'], b[L + 'Hand'], lerp3([0.08 * sx, -1, 0.2 + swing], [sx, 0.1, 0.02], open));
+      this.aim(b[L + 'Hand'], b[L + 'HandMiddle1'], lerp3([0.02 * sx, -1, 0.14], [sx, 0.06, 0.04], open));
+      // fingers curl gently toward the palm while the arms hang
+      const curl = 0.22 * up;
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
+        for (let k = 1; k <= 3; k++) this.turn(b[`${L}Hand${f}${k}`], Z, -curl * sx * (k === 1 ? 0.6 : 1));
+      }
+    }
+
+    // head: a little bowed at rest, looking slowly around; lifted when the arms open
+    this.turn(b.Neck, X, 0.06 * up);
+    this.turn(b.Head, Y, (sin(t * 0.31) * 0.14 + sin(t * 0.13) * 0.06) * up);
+    this.turn(b.Head, X, 0.07 * up + sin(t * 0.5) * 0.015 - 0.04 * open);
+
+    // the eyes glance about in quick jumps, as eyes do
+    const g = this.gaze;
+    if (t > g.next) { g.tx = (Math.random() - 0.5) * 0.5; g.ty = (Math.random() - 0.5) * 0.18; g.next = t + 0.8 + Math.random() * 2.6; }
+    const k = 1 - Math.exp(-dt * 22);
+    g.x += (g.tx - g.x) * k; g.y += (g.ty - g.y) * k;
+    for (const e of [b.LeftEye, b.RightEye]) { this.turn(e, Y, g.x); this.turn(e, X, g.y); }
+  }
+}
+
 export class World {
   constructor(renderer, content) {
     this.renderer = renderer;
@@ -84,7 +201,14 @@ export class World {
     back.position.set(0, 9, -14);
     const front = new THREE.DirectionalLight('#dfe9ff', 0.7);
     front.position.set(3, 5, 9);
-    this.scene.add(back, front);
+    // a warm key light from the front left: it models the face and casts the figure's shadow on the dunes
+    const key = new THREE.DirectionalLight('#fff1e4', 1.25);
+    key.position.set(-3, 7, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { left: -3, right: 3, top: 3.5, bottom: -1.5, near: 1, far: 20 });
+    key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 5;
+    this.scene.add(back, front, key);
   }
 
   // Satin dunes with a pool of light under the figure, slow energy rings, and a shockwave when the body forms
@@ -114,6 +238,7 @@ export class World {
         totalEmissiveRadiance += vec3(.72, .86, 1.) * (pool * .22 + rings * .45 + (sw + sw2) * 1.4);`);
     };
     this.dunes = new THREE.Mesh(geo, mat);
+    this.dunes.receiveShadow = true;
     this.scene.add(this.dunes);
   }
 
@@ -325,62 +450,32 @@ export class World {
     this.scene.add(group);
   }
 
-  // ── The figure ──
+  // ── The figure: a real human, in its own skin and clothes, under a thin glass sheen ──
   async loadFigure(url, onProgress) {
     const gltf = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress?.(e.loaded / e.total));
     const fig = gltf.scene;
+    fig.scale.setScalar(FIG_SCALE);
     const U = (this.figU = { uDissolve: { value: 1 }, uReveal: { value: -1 }, uTime: this.uniforms.uTime });
-    const make = (color) => {
-      const m = new THREE.MeshPhysicalMaterial({
-        color, roughness: 0.28, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.18,
-        sheen: 0.8, sheenRoughness: 0.4, sheenColor: new THREE.Color('#d9e8ff'),
-        transparent: true,
-      });
-      m.onBeforeCompile = (s) => {
-        Object.assign(s.uniforms, U);
-        s.vertexShader = 'varying vec3 vWPos;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-        s.fragmentShader = 'varying vec3 vWPos;\nuniform float uDissolve, uReveal, uTime;\n' + NOISE3 + s.fragmentShader
-          .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-            if (vWPos.y > uReveal) discard;
-            float dn = vnoise(vWPos * 7. + vec3(0., -uTime * .35, 0.)) * .65 + vnoise(vWPos * 19.) * .35;
-            float thr = uDissolve * 1.2 - .1;
-            if (dn < thr) discard;
-            float edge = (1. - smoothstep(0., .07, dn - thr)) * step(.01, uDissolve);
-            edge = max(edge, (1. - smoothstep(0., .09, uReveal - vWPos.y)) * step(uReveal, 2.6) * 1.6);`)
-          .replace('#include <dithering_fragment>', `
-            float fres = pow(1. - abs(dot(normalize(normal), normalize(vViewPosition))), 2.3);
-            float lines = smoothstep(.82, 1., sin(vWPos.y * 160. - uTime * 3.)) * .07;
-            gl_FragColor.rgb += vec3(.72, .86, 1.) * (fres * .85 + lines) + vec3(.85, .95, 1.) * edge * 2.2;
-            gl_FragColor.a = mix(.86, 1., fres);
-            #include <dithering_fragment>`);
-      };
-      return m;
-    };
     const meshes = [];
     fig.traverse((o) => {
-      if (o.isSkinnedMesh) {
-        o.material = make(o.geometry.attributes.position.count > 10000 ? '#4c72e6' : '#6d8ff0');
-        o.frustumCulled = false;
-        meshes.push(o);
-      }
+      if (!o.isSkinnedMesh) return;
+      o.material = humanMaterial(o.material, U, /Head|Body/.test(o.name));
+      o.frustumCulled = false;
+      meshes.push(o);
     });
     this.figure = fig;
+    this.figMeshes = meshes;
     this.scene.add(fig);
-
-    this.mixer = new THREE.AnimationMixer(fig);
-    this.idle = this.mixer.clipAction(gltf.animations.find((a) => a.name === 'idle'));
-    this.idle.play();
-    const bone = (part) => { let b = null; fig.traverse((o) => { if (!b && o.isBone && o.name.replace(/[^A-Za-z]/g, '').endsWith(part)) b = o; }); return b; };
-    this.bones = { head: bone('Head'), neck: bone('Neck'), lUpLeg: bone('LeftUpLeg'), rUpLeg: bone('RightUpLeg'), lLeg: bone('LeftLeg'), spine: bone('Spine2') };
+    this.rig = new Rig(fig);
 
     fig.updateMatrixWorld(true);
-    meshes.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count);
-    meshes.forEach((m, i) => this.buildBody(m, i === 0 ? 60000 : 14000));
+    // particles on every surface, as many as its area needs; the eyes and teeth are too small for any
+    meshes.filter((m) => !/Eye|Teeth/.test(m.name)).forEach((m) => this.buildBody(m, PARTICLE_DENSITY));
   }
 
   // Particles that live on the skin, skinned on the GPU, so they follow every move of the body.
   // They fly in from the dunes to form the body, and blow away again when it dissolves.
-  buildBody(mesh, count) {
+  buildBody(mesh, density) {
     const g = mesh.geometry, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
     const index = g.index ? g.index.array : null;
     const tri = index ? index.length / 3 : P.count / 3;
@@ -393,6 +488,7 @@ export class World {
       total += ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() * 0.5;
       cum[t] = total;
     }
+    const count = Math.max(1200, Math.round(total * density));
     const pos = new Float32Array(count * 3), si = new Float32Array(count * 4), sw = new Float32Array(count * 4);
     const rnd = new Float32Array(count * 4), org = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -517,22 +613,17 @@ export class World {
     });
 
     if (!this.figure) return;
-    // pose: 0 = idle (arms down), 1 = rest pose (arms out, like the Vitruvian figure)
-    this.idle.setEffectiveWeight(1 - s.pose);
-    this.mixer.update(dt);
-    const b = this.bones, up = 1 - s.pose;
-    if (b.head) b.head.rotation.x -= 0.32 * up;
-    if (b.neck) b.neck.rotation.x -= 0.12 * up;
-    if (b.spine) b.spine.rotation.x -= 0.06 * up;
-    if (b.lUpLeg) b.lUpLeg.rotation.z -= 0.16 * s.pose;
-    if (b.rUpLeg) b.rUpLeg.rotation.z += 0.16 * s.pose;
-    if (b.lLeg) b.lLeg.rotation.x += 0.25 * up;
-
+    // pose: 0 = standing at ease (arms down), 1 = arms open wide, like the Vitruvian figure
+    const up = 1 - s.pose;
     const fy = 0.32 + Math.sin(t * 0.8) * 0.05;
     this.figure.position.set(0, fy, 0);
     this.figure.rotation.y = Math.sin(t * 0.25) * 0.12 * up + s.spin;
+    this.rig.pose(t, dt, s.pose);
     this.figU.uDissolve.value = s.dissolve;
     this.figU.uReveal.value = s.reveal;
+    // a shadow only once the body is whole, so it never shows through the dissolve
+    const solid = s.dissolve < 0.05 && s.reveal > 2.4;
+    this.figMeshes.forEach((m) => (m.castShadow = solid));
     this.figure.updateMatrixWorld(true);
     this.bodies.forEach(({ mesh }) => mesh.skeleton.update());
 
