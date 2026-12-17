@@ -62,3 +62,15 @@ export const contact = {
   heading: 'Have a problem worth modelling?',   // sample copy
   sub: '[One sentence on what kind of work or collaboration you are open to.]',
 };
+
+// How you work, in four steps (sample copy: rewrite in your voice)
+export const process = {
+  heading: 'How I work',
+  sub: 'From a fuzzy problem to a model that holds up in production.',
+  steps: [
+    { name: 'Frame', line: 'Pin down the real question, the metric that matters, and what “good enough” means.' },
+    { name: 'Data', line: 'Find, clean and understand the data before any model sees it.' },
+    { name: 'Model', line: 'Start simple, measure honestly, and add complexity only when it earns its place.' },
+    { name: 'Ship', line: 'Deploy, monitor and keep improving it once real users depend on it.' },
+  ],
+};

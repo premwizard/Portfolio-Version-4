@@ -1,8 +1,8 @@
 import { me } from './content.js';
 
-// One drop of ink, filmed in four shots. Everything is rendered live: the ink is a 3D density
-// field, ray-marched through water with a shaft of light falling through it. The drop lands
-// where the name will be; the ink spreads out from there, and the letters condense in its wake.
+// A title reveal through a thunderstorm. Everything is rendered live in one shader:
+// volumetric storm clouds lit by the moon and by lightning inside them, and the name as solid
+// brushed steel, traced from a distance field. The camera pushes through the clouds as they part.
 
 document.getElementById('role').textContent = me.role;
 document.title = `${me.name}: ${me.role}`;
@@ -38,20 +38,50 @@ function noiseVolume(N = 64) {
   return tex;
 }
 
-// ── The name, as a soft mask the ink condenses into ──
-function nameMask() {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+// ── The name as a signed distance field, so the shader can trace it as a solid with bevelled edges ──
+const NAME_W = 3.6, NAME_H = 0.9;   // its size in the scene
+function nameField(W = 2048, H = 512) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.font = '800 210px Fraunces, Georgia, serif'; x.letterSpacing = '14px';
-  x.filter = 'blur(3px)';
-  x.fillText(me.name.toUpperCase(), 512, 136);
+  let size = 392;
+  x.font = `700 ${size}px Cinzel, Georgia, serif`; x.letterSpacing = `${size * 0.08}px`;
+  const tw = x.measureText(me.name.toUpperCase()).width;
+  if (tw > W * 0.92) { size *= (W * 0.92) / tw; x.font = `700 ${size}px Cinzel, Georgia, serif`; x.letterSpacing = `${size * 0.08}px`; }
+  x.fillText(me.name.toUpperCase(), W / 2, H * 0.53);
+  const img = x.getImageData(0, 0, W, H).data;
+
+  // exact Euclidean distance transform (Felzenszwalb & Huttenlocher), once for each side of the edge
+  const BIG = 1e20, n = Math.max(W, H);
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  function pass1d(len) {
+    let k = 0; v[0] = 0; z[0] = -BIG; z[1] = BIG;
+    for (let q = 1; q < len; q++) {
+      let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = BIG;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+  }
+  function edt(inside) {
+    const g = new Float64Array(W * H);
+    for (let i = 0; i < W * H; i++) g[i] = (img[i * 4 + 3] > 127) === inside ? 0 : BIG;
+    for (let xx = 0; xx < W; xx++) { for (let y = 0; y < H; y++) f[y] = g[y * W + xx]; pass1d(H); for (let y = 0; y < H; y++) g[y * W + xx] = d[y]; }
+    for (let y = 0; y < H; y++) { for (let xx = 0; xx < W; xx++) f[xx] = g[y * W + xx]; pass1d(W); for (let xx = 0; xx < W; xx++) g[y * W + xx] = d[xx]; }
+    return g;
+  }
+  const toInside = edt(true), toOutside = edt(false), unit = NAME_W / W;
+  const sdf = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+    const i = y * W + xx;   // flip rows, so the texture's v runs upward like the scene's y
+    sdf[(H - 1 - y) * W + xx] = (Math.sqrt(toInside[i]) - Math.sqrt(toOutside[i])) * unit;
+  }
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, W, H, 0, gl.RED, gl.FLOAT, sdf);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return tex;
@@ -62,113 +92,151 @@ void main(){ vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1., float((gl_VertexI
 const FS = `#version 300 es
 precision highp float; precision highp sampler3D;
 out vec4 o;
-uniform vec2 uRes; uniform float uTime, uFov, uDropOn, uSpread, uClear, uRelease, uExposure;
-uniform vec3 uCam, uTgt, uDrop;
-uniform sampler3D uNoise; uniform sampler2D uName;
+uniform vec2 uRes, uName, uHit; uniform float uTime, uFov, uReveal, uFlash, uGlint, uExposure, uCharge, uWave, uIdle, uRain, uBoltN, uBoltI, uNameOn;
+uniform vec3 uCam, uTgt, uFlashPos;
+uniform vec2 uBolt[24], uBranch[12]; uniform float uBranchN;
+uniform sampler3D uNoise; uniform sampler2D uSdf;
 
-const vec3 LDIR = normalize(vec3(.15, 1., -.55));     // the light comes from above and behind
-const vec3 LCOL = vec3(.8, .88, 1.);                   // cool moonlight from above
-const vec3 VIOLET = vec3(.62, .36, 1.);                // the glow of the deep
-const vec3 LDIR2 = normalize(vec3(-.35, -.45, .8));    // a violet light from below and in front
-const vec3 B0 = vec3(.25, 4.2, -.9);                  // where the shaft of light starts
-const vec3 BD = normalize(vec3(-.06, -1., .16));
-
+const vec3 MOON = normalize(vec3(.25, 1., .35));
 vec4 N(vec3 p){ return texture(uNoise, p * .125); }
 float fbm(vec3 p){ return N(p).r * .5 + N(p * 2.07).g * .3 + N(p * 4.3).b * .2; }
 
-float beam(vec3 p){
-  vec3 v = p - B0; float a = dot(v, BD);
-  float r = length(v - BD * a), w = .16 + .055 * a;
-  float shafts = .65 + .35 * N(vec3(p.x * 2.2, p.y * .25 - uTime * .05, p.z * 2.2)).a;
-  return exp(-r * r / (w * w)) * smoothstep(0., 1.2, a) * shafts;
+// ── the storm ──
+float clouds(vec3 p){
+  vec3 q = p * .34 + vec3(uTime * .03, uTime * .006, -uTime * .02);     // rolling slowly
+  vec3 w = N(q * .6).rgb - .5;
+  float billow = 1. - abs(N(q * 3.3 + w * 2.).a * 2. - 1.);              // rounded, cauliflower lumps
+  float d = fbm(q + w * 1.3) + billow * .2 + N(q * 7.1 + w * 3.).b * .08 - .43;
+  // until the clouds part, a dense bank hides the name
+  d += (1. - uReveal) * .65 * smoothstep(2.6, .2, length(p.xy * vec2(.42, 1.))) * smoothstep(-1.4, .3, p.z) * smoothstep(3.4, 1.2, p.z);
+  d -= smoothstep(2.6, 4.2, p.y) * .4 + smoothstep(-2.2, -3.6, p.y) * .4;  // a ceiling and a floor
+  // the clouds part around the name and along the camera's path
+  float r = length(vec2(p.x * .4, (p.y - .05) * 1.05));
+  float open = uReveal * smoothstep(-1.6, -.4, p.z) * (1. - smoothstep(.55 + .6 * uReveal, 1.9 + .9 * uReveal, r + (N(p * .7).a - .5) * .9));
+  return (d - open * .9) * 3.;
 }
 
-// the ink: higher is denser; at or below zero is clear water
-float ink(vec3 p){
-  float t = uTime, f = -1.;
-
-  // the falling drop, with a short tail
-  if (uDropOn > .001) {
-    vec3 q = p - uDrop; if (q.y > 0.) q.y *= .32;
-    f = max(f, (1. - length(q) / .06) * 4. * uDropOn - (1. - uDropOn));
-  }
-  if (uSpread < .001) return f;
-
-  // where it landed, the ink spreads outward: big rolling eddies, then curling tendrils on top
-  vec3 w1 = N(p * .45 + vec3(0., t * .035, t * .02)).rgb - .5;
-  vec3 w2 = N(p * 1.4 - vec3(t * .05, 0., t * .03)).gbr - .5;
-  float front = uSpread * 2.35;
-  float detail = fbm((p + w1 * .9 + w2 * .3) * 3.3) + N(p * 9. + w2 * 2.).a * .22;
-
-  // behind the front the ink calms and draws together into the letters; ahead of it, clear water
-  float rL = length(vec2(p.x, p.y * 2.4));
-  float k = smoothstep(front - .05, front - .95, rL) * (1. - uRelease);
-  vec3 q = p + w1 * mix(.95, .025, k) + w2 * mix(.35, .015, k);
-  q.y += uRelease * uRelease * .6;
-  vec2 uv = (q.xy - vec2(-1.75, -.44)) / vec2(3.5, .875);
-  float m = (uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1.) ? texture(uName, uv).r : 0.;
-  m = smoothstep(.18, .95, m + (detail - .55) * .55);           // ragged, wispy edges, like ink in water
-  float slab = smoothstep(.16, .0, abs(q.z) + (detail - .55) * .3);
-  float name = (m * slab * (.7 + .6 * detail) - .38) * 1.9;
-  name = mix(name, -1., smoothstep(.35, 1., uRelease));
-
-  // the cloud: thickest at the rolling front, a thin haze behind it that clears as the name settles
-  vec3 c = p + w1 * .95 + w2 * .35;
-  float rc = length(vec3(c.x, c.y * 2.4, c.z * 1.7));
-  float band = exp(-pow((rc - front) / (.22 + .3 * uSpread), 2.));
-  float haze = smoothstep(front + .1, front - .4, rc) * (1. - uClear);
-  float cloud = (band * 1.25 + haze * .42 + (detail - .6) * 2.3) * (1. - uClear * .9);
-  cloud = max(cloud, (detail - .52) * 2.4 * uRelease);          // released, the name turns back into cloud
-
-  return max(f, max(mix(-1., name, k), cloud));
+// ── the name: the distance field, extruded and bevelled ──
+float sdName(vec3 p){
+  vec2 uv = (p.xy + uName * .5) / uName;
+  vec2 outside = max(abs(p.xy) - uName * .5, 0.);
+  float d2 = texture(uSdf, clamp(uv, 0., 1.)).r + length(outside);
+  vec2 w = vec2(d2 + .022, abs(p.z) - .075);
+  return min(max(w.x, w.y), 0.) + length(max(w, 0.)) - .022;
+}
+vec3 nameNormal(vec3 p){
+  vec2 e = vec2(.005, 0.);
+  return normalize(vec3(sdName(p + e.xyy) - sdName(p - e.xyy), sdName(p + e.yxy) - sdName(p - e.yxy), sdName(p + e.yyx) - sdName(p - e.yyx)));
 }
 
-vec2 box(vec3 ro, vec3 rd){
-  vec3 inv = 1. / rd, t0 = (vec3(-3., -1.8, -2.) - ro) * inv, t1 = (vec3(3., 4.2, 2.) - ro) * inv;
-  vec3 tn = min(t0, t1), tf = max(t0, t1);
-  return vec2(max(max(tn.x, tn.y), tn.z), min(min(tf.x, tf.y), tf.z));
+// one layer of rain: each drop its own length, brightness and place; blur softens the near ones
+float rain(vec2 uv, float sc, float sp, float blur){
+  uv = mat2(.99, .14, -.14, .99) * uv;
+  vec2 g = uv * vec2(sc, sc * .1) + vec2(0., uTime * sp), id = floor(g), f = fract(g);
+  float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 91.7);
+  float len = .25 + h2 * .6, y0 = fract(h * 37.1) * (1. - len), x = .15 + .7 * fract(h * 17.3);
+  float streak = smoothstep(blur, 0., abs(f.x - x)) * smoothstep(y0, y0 + len * .35, f.y) * smoothstep(y0 + len, y0 + len * .55, f.y);
+  return step(.78, h) * streak * (.4 + .6 * h2);
 }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
-float hg(float c, float g){ float g2 = g * g; return (1. - g2) / (12.566 * pow(1. + g2 - 2. * g * c, 1.5)); }
 
 void main(){
   vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
   vec3 f = normalize(uTgt - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f);
   vec3 rd = normalize(f * uFov + uv.x * r + uv.y * u);
 
-  // deep water: near black, a little teal, lighter toward the surface
-  vec3 bg = mix(vec3(.004, .005, .018), vec3(.025, .03, .085), smoothstep(-.3, .9, rd.y));
-  bg += VIOLET * (.05 * pow(max(dot(rd, normalize(vec3(-.8, -.25, -.55))), 0.), 6.) + .035 * pow(max(dot(rd, normalize(vec3(.9, .1, -.4))), 0.), 9.));
+  // 1. find the name, if this ray meets it
+  float th = 1e9, t = 0.;
+  for (int i = 0; i < 110; i++) {
+    if (uNameOn < .5) break;   // past the hero: no name to find
+    float d = sdName(uCam + rd * t);
+    if (d < .0008) { th = t; break; }
+    t += d * .9;
+    if (t > 14.) break;
+  }
+
+  // 2. march the storm up to it
   vec3 col = vec3(0.); float T = 1.;
-  float phase = hg(dot(rd, LDIR), .6) * 2.5;                          // light glows through ink seen against it
-  vec2 tb = box(uCam, rd);
-  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));   // smooth, steady dither
-  float t = max(tb.x, 0.) + ign * .03;
-  for (int i = 0; i < 190; i++) {
-    if (t > tb.y || T < .01) break;
-    vec3 p = uCam + rd * t;
-    float d = ink(p), bl = beam(p);
-    float dt = d < -.45 ? .09 : .026;
-    col += T * LCOL * bl * .13 * dt;                                // light scattered by the water itself
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  float s = .05 + ign * .15, end = min(th, 16.);
+  for (int i = 0; i < 140; i++) {
+    if (s > end || T < .015) break;
+    vec3 p = uCam + rd * s;
+    float d = clouds(p);
+    float dt = d < -.4 ? .3 : .12;
     if (d > 0.) {
-      float dens = d * 7.;
-      float toward = max(ink(p + LDIR * .07), 0.) * 7.;             // how much ink lies between here and the light
-      float sun = exp(-toward * .35) * (1. - exp(-dens * .9));       // with a little extra glow where ink is thin
-      float under = exp(-max(ink(p + LDIR2 * .07), 0.) * 7. * .35) * (1. - exp(-dens * .9));
-      vec3 lit = LCOL * sun * (.1 + bl * (2.2 + phase)) + VIOLET * under * .5 + vec3(.006, .008, .02);
-      lit += VIOLET * exp(-dens * .7) * .18;                       // thin ink glows faintly, like something alive
-      float a = 1. - exp(-dens * dt);
-      col += T * a * lit * vec3(.34, .33, .36);
+      // how much cloud lies between here and the moon: two samples along the way
+      float shadow = exp(-(max(clouds(p + MOON * .22), 0.) * .6 + max(clouds(p + MOON * .65), 0.) * 1.1));
+      float powder = 1. - exp(-d * 1.8);                                        // dense cores stay dark; edges glow
+      float sky = mix(.35, 1., smoothstep(-2., 3., p.y));                       // undersides darker than tops
+      float fd = length(p - uFlashPos);
+      vec3 c = vec3(.006, .007, .011) * sky
+             + vec3(.42, .47, .58) * shadow * powder * sky * .42                                  // moonlit tops and edges
+             + vec3(.82, .88, 1.) * uFlash * (3.2 / (1. + fd * fd * 1.6)) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
+      float a = 1. - exp(-d * dt * 2.6);
+      col += T * a * c;
       T *= 1. - a;
     }
-    t += dt;
+    s += dt;
   }
-  col += T * bg;
+
+  // 3. what lies beyond: the steel name, or the dark sky
+  vec3 far;
+  if (th < 1e8) {
+    vec3 p = uCam + rd * th, n = nameNormal(p), v = -rd, rf = reflect(rd, n);
+    // the storm reflected in steel: dark, with a pale band above, and the lightning
+    vec3 env = mix(vec3(.02, .022, .03), vec3(.55, .58, .66), smoothstep(-.1, .7, rf.y));
+    env += vec3(.85, .9, 1.) * uFlash * 1.4 * pow(max(dot(rf, normalize(uFlashPos - p)), 0.), 3.);
+    float brush = .86 + .14 * N(vec3(p.x * 1.2, p.y * 60., p.z * 60.)).r;       // fine brushing along the letters
+    vec3 steel = vec3(.66, .68, .72) * brush;
+    float fres = .55 + .45 * pow(1. - max(dot(n, v), 0.), 5.);
+    far = steel * env * fres * 1.9;
+    vec3 key = normalize(vec3(-.5, .7, .9));                                    // a cold key light from the upper left
+    far += vec3(.8, .85, .95) * pow(max(dot(n, normalize(key + v)), 0.), 40.) * 1.2;
+    // a glint that sweeps across, left to right
+    vec3 lp = vec3(mix(-5., 5., uGlint), 1.6, 3.), l = normalize(lp - p), h = normalize(l + v);
+    far += vec3(1., .96, .9) * (pow(max(dot(n, h), 0.), 70.) * 4. + pow(max(dot(n, h), 0.), 12.) * .25) * smoothstep(0., .15, uGlint) * smoothstep(1., .85, uGlint);
+    far += steel * max(dot(n, MOON), 0.) * .07 + steel * .015;
+    // where the lightning struck, current runs through veins in the steel, like circuits, like neurons
+    float face = smoothstep(.55, .95, n.z);
+    float v1 = abs(fract(N(vec3(p.xy * 2.6, 1.3)).r * 9.) - .5), v2 = abs(fract(N(vec3(p.xy * 5.3, 7.7)).g * 7.) - .5);
+    float vein = smoothstep(.045, .0, v1) + smoothstep(.035, .0, v2) * .6;
+    float dist = length(p.xy - uHit);
+    float surge = exp(-pow((dist - uWave) * 3.2, 2.));
+    float energy = uCharge * (smoothstep(uWave + .1, uWave - .4, dist) * .45 + surge * 1.6)
+                 + uIdle * (.35 + .65 * pow(.5 + .5 * sin(uTime * 1.7 - dist * 3.), 3.));
+    far += vec3(.45, .75, 1.) * vein * face * energy * 2.2;
+  } else {
+    far = mix(vec3(.006, .007, .01), vec3(.03, .034, .045), smoothstep(-.4, .8, rd.y)) + vec3(.6, .65, .8) * uFlash * .02;
+  }
+  col += T * far;
+
+  // the lightning itself: a forked bolt, while it lasts
+  if (uBoltI > .01) {
+    float bd = 1e3;
+    for (int i = 0; i < 23; i++) {
+      if (float(i) >= uBoltN - 1.) break;
+      vec2 a = uBolt[i], b = uBolt[i + 1], pa = uv - a, ba = b - a;
+      bd = min(bd, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)));
+    }
+    float bb = 1e3;
+    for (int i = 0; i < 11; i++) {
+      if (float(i) >= uBranchN - 1.) break;
+      vec2 a = uBranch[i], b = uBranch[i + 1], pa = uv - a, ba = b - a;
+      bb = min(bb, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)));
+    }
+    col += vec3(.78, .86, 1.) * uBoltI * (smoothstep(.0024, 0., bd) * 3. + .004 / (bd + .007)
+                                         + (smoothstep(.0014, 0., bb) * 1.6 + .0016 / (bb + .006)) * .8);
+  }
+  // rain, in three depths, catching the light when it flashes
+  float drops = rain(uv, 150., 4.2, .06) * .05 + rain(uv + .31, 85., 3.4, .07) * .07 + rain(uv + .67, 44., 2.6, .1) * .08 + rain(uv + .13, 19., 1.7, .26) * .05;
+  col += vec3(.55, .6, .7) * drops * (.55 + uFlash * 7.) * uRain;
+  col += vec3(.012, .014, .02) * smoothstep(.15, -.6, uv.y) * uRain;      // mist where the rain hangs low
 
   col = aces(col * uExposure);
   col = pow(col, vec3(.4545));
   vec2 q = gl_FragCoord.xy / uRes;
-  col *= .8 + .2 * pow(16. * q.x * q.y * (1. - q.x) * (1. - q.y), .25);   // a gentle lens falloff
+  col *= .72 + .28 * pow(16. * q.x * q.y * (1. - q.x) * (1. - q.y), .25);   // lens falloff
   o = vec4(col, 1.);
 }`;
 
@@ -179,97 +247,162 @@ if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgram
 gl.useProgram(prog);
 const U = {}; for (let i = 0; i < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(prog, i).name; U[n] = gl.getUniformLocation(prog, n); }
 
-await document.fonts.load('800 100px Fraunces').catch(() => {});
+await document.fonts.load('700 100px Cinzel').catch(() => {});
 gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, noiseVolume()); gl.uniform1i(U.uNoise, 0);
-gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, nameMask()); gl.uniform1i(U.uName, 1);
+gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, nameField()); gl.uniform1i(U.uSdf, 1);
+gl.uniform2f(U.uName, NAME_W, NAME_H);
 
 // Render at screen size (one pixel per CSS pixel); only very large screens are scaled down a little
 function resize() {
-  const s = Math.min(1, Math.sqrt(1500000 / (innerWidth * innerHeight)));
+  const s = Math.min(1, Math.sqrt(1300000 / (innerWidth * innerHeight)));
   canvas.width = Math.round(innerWidth * s); canvas.height = Math.round(innerHeight * s);
   gl.viewport(0, 0, canvas.width, canvas.height);
 }
 addEventListener('resize', resize); resize();
 
-// ── The shot list ──
+// ── Timing ──
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
-const easeOut = (x) => 1 - Math.pow(1 - clamp01(x), 3);
 const span = (t, a, b) => clamp01((t - a) / (b - a));
 const mix3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 
+// Lightning: each strike flickers two or three times and fades. [time, x, y, z, strength]
+const STRIKES = [
+  [1.5, -5, 2.0, -4, 0.35], [1.68, -5, 2.0, -4, 0.25],
+  [4.3, 3.5, 1.2, -2, 0.5],
+  [6.6, -0.6, 0.9, -2.2, 1.0], [6.74, -0.6, 0.9, -2.2, 0.7], [6.95, -0.6, 0.9, -2.2, 0.85],   // the one that shows the name inside the storm
+  [9.4, 4.5, 2.2, -3.5, 0.4],
+  [10.0, 0.05, 0.32, 0.05, 0.85], [10.12, 0.05, 0.32, 0.05, 0.55], [10.3, 0.05, 0.32, 0.05, 0.7],   // the strike that hits the name
+  [15.5, -4.5, 2.4, -3, 0.45], [15.65, -4.5, 2.4, -3, 0.3],
+];
+let extra = [];   // after the opening, the storm keeps flickering now and then
+
+// Each strike gets a jagged bolt: midpoint displacement from the sky down into the cloud (or onto the name)
+const bolts = new Map();
+function boltFor(key, [x, y, z]) {
+  if (bolts.has(key)) return bolts.get(key);
+  const hit = Math.abs(x - 0.05) < 1e-6 && Math.abs(y - 0.32) < 1e-6;
+  let pts = hit ? [[-0.5, 3.8, -0.6], [x, y, z]] : [[x + (Math.random() - 0.5), y + 2.2, z], [x + (Math.random() - 0.5) * 1.5, y - 1.4, z]];
+  for (let lv = 0; lv < 4; lv++) {
+    const out = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      out.push([(a[0] + b[0]) / 2 + (Math.random() - 0.5) * len * 0.42, (a[1] + b[1]) / 2 + (Math.random() - 0.5) * len * 0.1, (a[2] + b[2]) / 2 + (Math.random() - 0.5) * len * 0.25], b);
+    }
+    pts = out;
+  }
+  // a branch splits off part-way down and forks away
+  const at = pts[5 + Math.floor(Math.random() * 4)], dir = Math.random() < 0.5 ? -1 : 1;
+  const branch = [at];
+  for (let i = 1; i < 10; i++) {
+    const p = branch[i - 1];
+    branch.push([p[0] + dir * (0.08 + Math.random() * 0.12), p[1] - 0.1 - Math.random() * 0.12, p[2] + (Math.random() - 0.5) * 0.05]);
+  }
+  pts.branch = branch;
+  bolts.set(key, pts);
+  return pts;
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+function project(P, cam, tgt, fov) {
+  const f = norm(sub(tgt, cam)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f), d = sub(P, cam), z = dot(d, f);
+  return z < 0.1 ? null : [dot(d, r) * fov / z, dot(d, u) * fov / z];
+}
+function lightning(t) {
+  let best = 0, pos = [0, 0, -3];
+  for (const [at, x, y, z, k] of STRIKES.concat(extra)) {
+    if (t < at || t > at + 1.2) continue;
+    const v = k * Math.exp(-(t - at) * 9) * (0.85 + 0.15 * Math.sin((t - at) * 90));
+    if (v > best) { best = v; pos = [x, y, z]; }
+  }
+  return { flash: best, pos, key: pos.join(',') };
+}
+
 function shot(t, rel) {
-  const s = { dropOn: 0, drop: [0, 0, 0], spread: 0, clear: 0, cam: [0, 0, 4], tgt: [0, 0, 0], fov: 1.8, exposure: 1 };
-  // SHOT 1 · a single drop sinks through the light, in slow motion; the camera follows it down to where it lands
-  const fall = span(t, 0.6, 4.2);
-  const y = 2.6 - 2.55 * (fall * 0.5 + ease(fall) * 0.5);
-  s.drop = [0, y, 0];
-  s.dropOn = 1 - span(t, 4.1, 4.7);
-  // it lands and spreads; the name condenses behind the spreading edge; then the leftover haze clears
-  s.spread = easeOut(span(t, 4.1, 12.5));
-  s.clear = ease(span(t, 10.5, 15));
-  if (t < 4.6) {
-    s.cam = [0.5 - 0.12 * fall, y + 0.3, 1.45]; s.tgt = [0, y - 0.05, 0]; s.fov = 2.5;
-    s.exposure = ease(span(t, 0.2, 2.2));
+  // the camera pushes forward through the storm and settles in front of the name
+  const k = ease(span(t, 0.3, 12.5));
+  const cam = mix3([0.9, 0.55, 11], [0, 0.06, 4.1], k);
+  const hold = span(t, 12.5, 40);
+  cam[2] -= hold * 0.6;
+  cam[0] += Math.sin(t * 0.13) * 0.12; cam[1] += Math.sin(t * 0.11) * 0.05;
+  const s = {
+    cam, tgt: [0, 0.02, 0], fov: 1.75 + 0.25 * k,
+    reveal: ease(span(t, 7.4, 12.8)),
+    glint: span(t, 11.2, 14.2),
+    exposure: ease(span(t, 0.3, 2.5)),
+  };
+  if (rel > 0) {   // scrolled: the clouds roll back over the name and the camera flies on into the storm
+    s.reveal *= 1 - ease(Math.min(1, rel / 0.9));
+    s.cam = mix3(s.cam, [0, 0.05, 2.2], ease(Math.min(1, rel / 1.2)));
+    const far = Math.max(0, rel - 1);
+    s.cam[2] -= far * 0.9; s.cam[1] += far * 0.12; s.cam[0] += Math.sin(far * 0.7) * 0.4;
+    s.tgt = [s.cam[0] * 0.5, s.cam[1] - 0.05, s.cam[2] - 4];
+    s.exposure *= 1 - 0.35 * ease(Math.min(1, rel));
   }
-  // SHOT 2 · the bloom: the camera eases back as the ink rolls outward
-  else if (t < 8.4) {
-    const k = ease(span(t, 4.6, 8.4));
-    s.cam = mix3([0.15, 0.32, 1.9], [0.05, 0.22, 3.5], k); s.tgt = [0, 0.02, 0]; s.fov = 1.9;
-  }
-  // SHOT 3 · cut: low and close, drifting sideways along the letters as they draw together
-  else if (t < 12.6) {
-    const k = ease(span(t, 8.4, 12.6));
-    s.cam = mix3([-1.9, -0.25, 1.6], [0.8, -0.05, 2.1], k); s.tgt = mix3([-0.7, 0, 0], [0.2, 0, 0], k); s.fov = 1.7;
-  }
-  // SHOT 4 · pull back: the name hangs in the light
-  else {
-    const k = ease(span(t, 12.6, 17));
-    s.cam = mix3([0.5, 0.05, 2.4], [0, 0.04, 4.3], k); s.tgt = [0, 0, 0]; s.fov = 1.7 + 0.35 * k;
-    s.cam[0] += Math.sin(t * 0.21) * 0.08; s.cam[1] += Math.sin(t * 0.17) * 0.04;
-  }
-  // released: the camera eases in as the name comes apart
-  if (rel > 0) s.cam = mix3(s.cam, [0, 0.1, 3.0], ease(rel / 4));
   return s;
 }
 
 // ── Playback ──
 const credit = document.getElementById('credit'), role = document.getElementById('role'), hint = document.getElementById('hint');
-let T0 = 0, releasedAt = 0;
 const FREEZE = new URLSearchParams(location.search).get('t');   // for testing: ?t=7 holds the film at 7 s
+let T0 = 0;
 function start() {
-  T0 = performance.now(); releasedAt = 0;
+  T0 = performance.now(); extra = []; bolts.clear();
   document.body.classList.remove('open'); void document.body.offsetWidth;
   for (const el of [credit, role, hint]) el.classList.remove('on');
 }
-function release() { if (!releasedAt && (performance.now() - T0) / 1000 > 12) { releasedAt = performance.now(); role.classList.remove('on'); hint.classList.remove('on'); } }
-addEventListener('wheel', (e) => e.deltaY > 0 && release(), { passive: true });
-addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') start(); if (e.key === 'ArrowDown' || e.key === ' ') release(); });
-let ty = null;
-addEventListener('touchstart', (e) => (ty = e.touches[0].clientY), { passive: true });
-addEventListener('touchmove', (e) => { if (ty !== null && ty - e.touches[0].clientY > 60) release(); }, { passive: true });
+// how far down the page we are, in screen heights (0 = the title shot)
+const progress = () => scrollY / innerHeight;
+addEventListener('keydown', (e) => { if ((e.key === 'r' || e.key === 'R') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { scrollTo(0, 0); start(); } });
 // the camera answers the mouse a little, like a hand-held lens
 const look = { x: 0, y: 0, sx: 0, sy: 0 };
 addEventListener('pointermove', (e) => { look.x = e.clientX / innerWidth - 0.5; look.y = e.clientY / innerHeight - 0.5; });
 
 function frame(now) {
-  const t = FREEZE !== null ? +FREEZE : (now - T0) / 1000, rel = releasedAt ? (now - releasedAt) / 1000 : 0;
-  if (rel > 7) start();
+  const t = FREEZE !== null ? +FREEZE : (now - T0) / 1000, rel = progress();
+  document.body.classList.toggle('scrolled', rel > 0.04);
+  // distant strikes now and then, once the name is out
+  if (t > 17 && !extra.some((e) => e[0] > t - 6)) {
+    const at = t + 1 + Math.random() * 4, x = (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 2);
+    extra = [[at, x, 1.5 + Math.random(), -3.5, 0.25 + Math.random() * 0.25], [at + 0.15, x, 2, -3.5, 0.2]];
+  }
   // titles
   if (t > 0.3) document.body.classList.add('open');
-  credit.classList.toggle('on', t > 1.0 && t < 3.4);
-  if (t > 14 && !releasedAt) role.classList.add('on');
-  if (t > 16 && !releasedAt) hint.classList.add('on');
+  credit.classList.toggle('on', t > 1.2 && t < 3.8);
+  role.classList.toggle('on', t > 14 && rel < 0.04);
+  hint.classList.toggle('on', t > 16 && rel < 0.04);
 
-  const s = shot(t, rel);
+  const s = shot(t, rel), L = lightning(t);
+  const jolt = t > 10 ? Math.exp(-(t - 10) * 5) * 0.035 : 0;   // the camera jolts as the strike hits
+  s.cam = s.cam.map((v, i) => v + Math.sin(t * (53 + i * 17)) * jolt);
   look.sx += (look.x - look.sx) * 0.04; look.sy += (look.y - look.sy) * 0.04;
-  const tgt = [s.tgt[0] + look.sx * 0.18, s.tgt[1] - look.sy * 0.1, s.tgt[2]];
+  const tgt = [s.tgt[0] + look.sx * 0.2, s.tgt[1] - look.sy * 0.1, s.tgt[2]];
   gl.uniform2f(U.uRes, canvas.width, canvas.height);
   gl.uniform1f(U.uTime, now / 1000);
   gl.uniform3fv(U.uCam, s.cam); gl.uniform3fv(U.uTgt, tgt); gl.uniform1f(U.uFov, s.fov);
-  gl.uniform3fv(U.uDrop, s.drop); gl.uniform1f(U.uDropOn, s.dropOn);
-  gl.uniform1f(U.uSpread, s.spread); gl.uniform1f(U.uClear, s.clear);
-  gl.uniform1f(U.uRelease, clamp01(rel / 4.5)); gl.uniform1f(U.uExposure, s.exposure * 1.15);
+  gl.uniform1f(U.uReveal, s.reveal); gl.uniform1f(U.uGlint, s.glint);
+  const calm = 1 - 0.6 * ease(Math.min(1, rel));   // softer lightning behind the reading sections
+  L.flash *= calm;
+  gl.uniform1f(U.uFlash, L.flash); gl.uniform3fv(U.uFlashPos, L.pos);
+  // the bolt, projected through the same lens as the shader
+  const pts = L.flash > 0.04 ? boltFor(L.key, L.pos).map((P) => project(P, s.cam, tgt, s.fov)) : [];
+  const ok = pts.length && pts.every(Boolean);
+  gl.uniform1f(U.uBoltI, ok ? Math.min(1, L.flash * 1.6) : 0);
+  if (ok) {
+    gl.uniform2fv(U['uBolt[0]'], new Float32Array(pts.flat())); gl.uniform1f(U.uBoltN, pts.length);
+    const br = boltFor(L.key, L.pos).branch.map((P) => project(P, s.cam, tgt, s.fov));
+    if (br.every(Boolean)) { gl.uniform2fv(U['uBranch[0]'], new Float32Array(br.flat())); gl.uniform1f(U.uBranchN, br.length); } else gl.uniform1f(U.uBranchN, 0);
+  }
+  // the charge in the steel after the strike, and its slow pulse afterwards
+  const since = t - 10.0;
+  gl.uniform1f(U.uCharge, since > 0 ? Math.exp(-since * 0.8) * 1.4 : 0);
+  gl.uniform1f(U.uWave, since > 0 ? since * 2.4 : -1);
+  gl.uniform1f(U.uIdle, 0.22 * ease(span(t, 11.5, 14)) * (rel > 0 ? 1 - ease(Math.min(1, rel / 0.8)) : 1));
+  gl.uniform1f(U.uNameOn, rel < 1.3 ? 1 : 0);
+  gl.uniform2f(U.uHit, 0.05, 0.3);
+  gl.uniform1f(U.uRain, ease(span(t, 0.5, 3)));
+  gl.uniform1f(U.uExposure, s.exposure * 1.05);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   requestAnimationFrame(frame);
 }

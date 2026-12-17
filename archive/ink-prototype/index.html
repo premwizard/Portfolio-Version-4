@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ink: prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,800&family=Inter:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; height: 100%; background: #f3f0ea; overflow: hidden; cursor: crosshair; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .ui { position: fixed; color: #16161b; font-family: Inter, system-ui, sans-serif; pointer-events: none; }
+  .corner { top: 26px; left: 32px; font-size: 12px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; opacity: .55; }
+  .role { left: 50%; transform: translate(-50%, 14px); font-size: 13px; letter-spacing: .42em; text-transform: uppercase; opacity: 0; transition: opacity 1.8s ease, transform 1.8s cubic-bezier(.2, .7, .2, 1); white-space: nowrap; }
+  .role.on { opacity: .78; transform: translate(-50%, 0); }
+  .hint { left: 0; right: 0; bottom: 28px; text-align: center; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; opacity: 0; transition: opacity 1.8s; }
+  .hint.on { opacity: .42; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="ui corner">Ink · prototype</div>
+<div class="ui role" id="role">AI / ML engineer</div>
+<div class="ui hint" id="hint">move to stir &nbsp;·&nbsp; click to drop ink &nbsp;·&nbsp; scroll to release &nbsp;·&nbsp; R to replay</div>
+
+<script type="module">
+// A real-time ink simulation (stable fluids on the GPU): the velocity field is solved for
+// incompressible flow with vorticity confinement, and the ink is carried along by it.
+// Ink is stored as absorbance, so inks mix the way real pigment does on paper.
+
+const NAME = 'PREM';
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+  document.body.innerHTML = '<p style="font:16px system-ui;padding:40px">This prototype needs a browser with WebGL2.</p>';
+  throw new Error('WebGL2 with float render targets is not available');
+}
+
+const SIM = 192, DYE = 1024;            // velocity grid and ink resolution, on the longest side
+const BLACK = [1.0, 0.98, 0.9];         // sumi-like black, very slightly warm
+const RED = [0.12, 1.15, 1.0];          // the one accent ink
+
+// ── GL plumbing ──
+const HEAD = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 vUv, vL, vR, vT, vB; out vec4 o;
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
+`;
+const VS = `#version 300 es
+uniform vec2 uTexel; out vec2 vUv, vL, vR, vT, vB;
+void main(){
+  vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1., float((gl_VertexID & 2) << 1) - 1.);
+  vUv = p * .5 + .5;
+  vL = vUv - vec2(uTexel.x, 0.); vR = vUv + vec2(uTexel.x, 0.);
+  vT = vUv + vec2(0., uTexel.y); vB = vUv - vec2(0., uTexel.y);
+  gl_Position = vec4(p, 0., 1.);
+}`;
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const vs = shader(gl.VERTEX_SHADER, VS);
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, vs); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, HEAD + fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
+  return { p, u };
+}
+function run(prog, target, U) {
+  gl.useProgram(prog.p);
+  let unit = 0;
+  for (const k in U) {
+    const loc = prog.u[k], v = U[k];
+    if (loc == null) continue;
+    if (v.tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(loc, unit++); }
+    else if (typeof v === 'number') gl.uniform1f(loc, v);
+    else if (v instanceof Float32Array) gl.uniform2fv(loc, v);
+    else if (v.length === 2) gl.uniform2f(loc, v[0], v[1]);
+    else gl.uniform3f(loc, v[0], v[1], v[2]);
+  }
+  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight); }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function target(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { tex, fb, w, h, texel: [1 / w, 1 / h] };
+}
+function pair(w, h) {
+  let a = target(w, h), b = target(w, h);
+  return { get read() { return a; }, get write() { return b; }, swap() { [a, b] = [b, a]; }, w, h, texel: [1 / w, 1 / h] };
+}
+
+// ── The solver ──
+const P = {
+  advect: program(`uniform sampler2D uVel, uSrc; uniform vec2 uVelTexel; uniform float uDt, uDecay;
+    void main(){ vec2 c = vUv - uDt * texture(uVel, vUv).xy * uVelTexel; o = texture(uSrc, c) * exp(-uDecay * uDt); }`),
+  divergence: program(`uniform sampler2D uVel;
+    void main(){
+      float L = texture(uVel, vL).x, R = texture(uVel, vR).x, T = texture(uVel, vT).y, B = texture(uVel, vB).y;
+      vec2 C = texture(uVel, vUv).xy;
+      if (vL.x < 0.) L = -C.x; if (vR.x > 1.) R = -C.x; if (vT.y > 1.) T = -C.y; if (vB.y < 0.) B = -C.y;
+      o = vec4(.5 * (R - L + T - B), 0., 0., 1.);
+    }`),
+  curl: program(`uniform sampler2D uVel;
+    void main(){ o = vec4(.5 * (texture(uVel, vR).y - texture(uVel, vL).y - texture(uVel, vT).x + texture(uVel, vB).x), 0., 0., 1.); }`),
+  vorticity: program(`uniform sampler2D uVel, uCurl; uniform float uAmt, uDt;
+    void main(){
+      float L = texture(uCurl, vL).x, R = texture(uCurl, vR).x, T = texture(uCurl, vT).x, B = texture(uCurl, vB).x, C = texture(uCurl, vUv).x;
+      vec2 f = .5 * vec2(abs(T) - abs(B), abs(R) - abs(L));
+      f = f / (length(f) + 1e-4) * uAmt * C; f.y *= -1.;
+      o = vec4(clamp(texture(uVel, vUv).xy + f * uDt, -1000., 1000.), 0., 1.);
+    }`),
+  pressure: program(`uniform sampler2D uP, uDiv;
+    void main(){ o = vec4((texture(uP, vL).x + texture(uP, vR).x + texture(uP, vT).x + texture(uP, vB).x - texture(uDiv, vUv).x) * .25, 0., 0., 1.); }`),
+  gradient: program(`uniform sampler2D uP, uVel;
+    void main(){ vec2 g = vec2(texture(uP, vR).x - texture(uP, vL).x, texture(uP, vT).x - texture(uP, vB).x);
+      o = vec4(texture(uVel, vUv).xy - g, 0., 1.); }`),
+  scale: program(`uniform sampler2D uSrc; uniform float uK; void main(){ o = texture(uSrc, vUv) * uK; }`),
+  splat: program(`uniform sampler2D uSrc; uniform vec2 uPoint; uniform vec3 uColor; uniform float uR, uAspect;
+    void main(){ vec2 p = vUv - uPoint; p.x *= uAspect; o = vec4(texture(uSrc, vUv).rgb + exp(-dot(p, p) / uR) * uColor, 1.); }`),
+  // a slow, ever-changing current, so the ink is never quite still
+  ambient: program(`uniform sampler2D uVel; uniform float uAmt, uTime, uDt, uAspect;
+    void main(){
+      vec2 p = vUv * vec2(uAspect, 1.) * 2.2 + vec2(uTime * .03, -uTime * .02); float h = .01;
+      vec2 f = vec2(fbm(p + vec2(0, h)) - fbm(p - vec2(0, h)), fbm(p - vec2(h, 0)) - fbm(p + vec2(h, 0))) / (2. * h);
+      o = vec4(texture(uVel, vUv).xy + f * uAmt * uDt, 0., 1.);
+    }`),
+  // the name soaks in: from where each drop landed, outward through the letter, in ragged patches,
+  // and creeps a little way along the paper's fibres at the edges
+  ink: program(`uniform sampler2D uSrc, uMask; uniform vec2 uC[8]; uniform float uN, uGrow, uRate, uDiffuse, uClean, uDt, uAspect; uniform vec3 uInk;
+    void main(){
+      vec3 d = texture(uSrc, vUv).rgb;
+      vec2 q = vUv * vec2(uAspect, 1.);
+      float md = 9.;
+      for (int i = 0; i < 8; i++) { if (float(i) >= uN) break; md = min(md, length((vUv - uC[i]) * vec2(uAspect, 1.))); }
+      float on = smoothstep(0., .08, uGrow * .95 - md * 1.4 - fbm(q * 6.) * .35);
+      float m = texture(uMask, vUv).r;
+      float want = m * on * 2.2;
+      d += uInk * max(0., want - d.g) * uRate * uDt;
+      d *= exp(-uClean * (1. - m) * uDt);   // ink that wanders off the letters thins away
+      vec3 avg = (texture(uSrc, vL).rgb + texture(uSrc, vR).rgb + texture(uSrc, vT).rgb + texture(uSrc, vB).rgb) * .25;
+      d = mix(d, max(d, avg), clamp(uDiffuse * fbm(q * vec2(90., 30.)) * uDt * 60., 0., 1.));
+      o = vec4(d, 1.);
+    }`),
+  // paper, pigment and light
+  display: program(`uniform sampler2D uDye; uniform float uAspect;
+    void main(){
+      vec3 a = texture(uDye, vUv).rgb;
+      float g = length(vec2(texture(uDye, vR).g - texture(uDye, vL).g, texture(uDye, vT).g - texture(uDye, vB).g));
+      vec2 q = vUv * vec2(uAspect, 1.);
+      vec3 paper = vec3(.955, .944, .922) - hash(gl_FragCoord.xy) * .03 - fbm(q * 3.) * .03 - fbm(q * vec2(70., 9.)) * .025;
+      vec3 col = paper * exp(-a * 1.9);
+      col *= 1. - clamp(g * 1.2, 0., .35);                                          // pigment pools at the edges
+      float thin = smoothstep(0., .25, a.g) * (1. - smoothstep(.25, 1.2, a.g));
+      col *= mix(vec3(1.), vec3(.93, .97, 1.05), thin * .6);                        // diluted ink runs cool
+      col *= .9 + .1 * smoothstep(1.25, .35, length((vUv - .5) * vec2(uAspect * .8, 1.)));
+      o = vec4(col, 1.);
+    }`),
+};
+
+// ── State ──
+let vel, dye, pres, div, curl, mask, centers, nC = 0, aspect = 1;
+const role = document.getElementById('role'), hint = document.getElementById('hint');
+
+function grid(n) { return aspect >= 1 ? [n, Math.round(n / aspect)] : [Math.round(n * aspect), n]; }
+
+// The name, drawn once into a mask at ink resolution
+function buildMask() {
+  const [w, h] = grid(DYE);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  let size = Math.min(h * 0.34, w * 0.26);
+  const font = (s) => `800 ${s}px Fraunces, Georgia, serif`;
+  x.font = font(size); x.letterSpacing = `${size * 0.04}px`;
+  const tw = x.measureText(NAME).width;
+  if (tw > w * 0.78) { size *= (w * 0.78) / tw; x.font = font(size); x.letterSpacing = `${size * 0.04}px`; }
+  x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.textAlign = 'left'; x.filter = 'blur(0.8px)';
+  const total = x.measureText(NAME).width, x0 = (w - total) / 2, cy = h * 0.47;
+  x.fillText(NAME, x0, cy);
+  // the centre of each letter: where its drop lands
+  const pts = [];
+  let run = x0;
+  for (const ch of NAME) { const cw = x.measureText(ch).width; pts.push((run + cw / 2) / w, 1 - cy / h); run += cw; }   // with letterSpacing set, the width already includes it
+  centers = new Float32Array(16); centers.set(pts.slice(0, 16)); nC = Math.min(8, NAME.length);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  mask = { tex };
+  // the subtitle sits under the name
+  const cssPerTexel = innerHeight / h;
+  role.style.top = `${(cy + size * 0.62) * cssPerTexel}px`;
+}
+
+function init() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+  aspect = canvas.width / canvas.height;
+  const [sw, sh] = grid(SIM), [dw, dh] = grid(DYE);
+  vel = pair(sw, sh); pres = pair(sw, sh); div = target(sw, sh); curl = target(sw, sh); dye = pair(dw, dh);
+  buildMask();
+  start();
+}
+
+// ── The opening, and its replay ──
+let T0 = 0, released = 0, drops = [];
+function start() {
+  for (const t of [vel.read, vel.write, dye.read, dye.write, pres.read, pres.write]) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clear(gl.COLOR_BUFFER_BIT); }
+  T0 = performance.now(); released = 0;
+  role.classList.remove('on'); hint.classList.remove('on');
+  // one drop per letter, falling in turn
+  drops = [];
+  for (let i = 0; i < nC; i++) drops.push({ at: 0.15 + i * 0.26, x: centers[i * 2], y: centers[i * 2 + 1], done: false });
+}
+
+function splat(field, x, y, color, r) {
+  run(P.splat, field.write, { uTexel: field.texel, uSrc: field.read, uPoint: [x, y], uColor: color, uR: r, uAspect: aspect });
+  field.swap();
+}
+const swirl = (x, y, mag, r) => { const a = Math.random() * Math.PI * 2; splat(vel, x, y, [Math.cos(a) * mag, Math.sin(a) * mag, 0], r); };
+
+// ── Input ──
+const ptr = { x: 0, y: 0, down: false, moved: false, dx: 0, dy: 0 };
+addEventListener('pointermove', (e) => {
+  const x = e.clientX / innerWidth, y = 1 - e.clientY / innerHeight;
+  if (ptr.moved) { ptr.dx += x - ptr.x; ptr.dy += y - ptr.y; }
+  ptr.x = x; ptr.y = y; ptr.moved = true;
+});
+addEventListener('pointerdown', (e) => {
+  const x = e.clientX / innerWidth, y = 1 - e.clientY / innerHeight;
+  splat(dye, x, y, RED.map((c) => c * 1.7), 0.0011);
+  for (let i = 0; i < 3; i++) swirl(x + (Math.random() - 0.5) * 0.03, y + (Math.random() - 0.5) * 0.03, 260, 0.0012);
+});
+addEventListener('wheel', (e) => { if (e.deltaY > 0 && !released) release(); }, { passive: true });
+addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') start(); if (e.key === 'ArrowDown' || e.key === ' ') release(); });
+let touchY = null;
+addEventListener('touchstart', (e) => (touchY = e.touches[0].clientY), { passive: true });
+addEventListener('touchmove', (e) => { if (touchY !== null && touchY - e.touches[0].clientY > 60 && !released) release(); }, { passive: true });
+
+// Scrolling lets go of the name: the ink stops being held and is carried off in eddies
+function release() {
+  if (released) return;
+  released = (performance.now() - T0) / 1000;
+  for (let i = 0; i < nC; i++) for (let k = 0; k < 4; k++) swirl(centers[i * 2] + (Math.random() - 0.5) * 0.08, centers[i * 2 + 1] + (Math.random() - 0.5) * 0.12, 140, 0.0025);
+  role.classList.remove('on'); hint.classList.remove('on');
+}
+
+// ── Frame ──
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 1 / 30); last = now;
+  const t = (now - T0) / 1000, sinceRelease = released ? t - released : 0;
+
+  for (const d of drops) if (!d.done && t > d.at) {
+    d.done = true;
+    splat(dye, d.x, d.y, BLACK.map((c) => c * 1.6), 0.00035);
+    for (let k = 0; k < 2; k++) swirl(d.x + (Math.random() - 0.5) * 0.03, d.y + (Math.random() - 0.5) * 0.04, 55, 0.0008);
+  }
+  if (t > 3.4 && !released) { role.classList.add('on'); hint.classList.add('on'); }
+  if (released && sinceRelease > 6) start();          // in the prototype, the opening plays again
+
+  if (ptr.moved && (ptr.dx || ptr.dy)) {
+    const [sw] = grid(SIM), k = sw / Math.max(dt, 1 / 120) * 1.1;
+    splat(vel, ptr.x, ptr.y, [ptr.dx * k, ptr.dy * k, 0], 0.0011);
+    const speed = Math.hypot(ptr.dx, ptr.dy);
+    splat(dye, ptr.x, ptr.y, BLACK.map((c) => c * Math.min(0.25, speed * 4)), 0.0006);
+    ptr.dx = ptr.dy = 0;
+  }
+
+  // velocity: swirl, current, keep it incompressible, carry it along
+  const vt = vel.texel;
+  run(P.curl, curl, { uTexel: vt, uVel: vel.read });
+  run(P.vorticity, vel.write, { uTexel: vt, uVel: vel.read, uCurl: curl, uAmt: 14, uDt: dt }); vel.swap();
+  run(P.ambient, vel.write, { uTexel: vt, uVel: vel.read, uAmt: released ? 2.6 : 0.5, uTime: t, uDt: dt, uAspect: aspect }); vel.swap();
+  run(P.divergence, div, { uTexel: vt, uVel: vel.read });
+  run(P.scale, pres.write, { uTexel: vt, uSrc: pres.read, uK: 0.8 }); pres.swap();
+  for (let i = 0; i < 26; i++) { run(P.pressure, pres.write, { uTexel: vt, uP: pres.read, uDiv: div }); pres.swap(); }
+  run(P.gradient, vel.write, { uTexel: vt, uP: pres.read, uVel: vel.read }); vel.swap();
+  run(P.advect, vel.write, { uTexel: vt, uVel: vel.read, uSrc: vel.read, uVelTexel: vt, uDt: dt, uDecay: released ? 0.3 : 0.9 }); vel.swap();
+
+  // ink: the name soaks in and is held while the page rests; once released it drifts and fades
+  run(P.ink, dye.write, {
+    uTexel: dye.texel, uSrc: dye.read, uMask: mask, 'uC[0]': centers, uN: nC,
+    uGrow: smooth(0.3, 3.6, t), uRate: released ? 0 : 2.4, uDiffuse: 0.025 * (1 - smooth(4, 7, t)), uClean: released ? 0 : 0.55, uDt: dt, uAspect: aspect, uInk: BLACK,
+  }); dye.swap();
+  run(P.advect, dye.write, { uTexel: dye.texel, uVel: vel.read, uSrc: dye.read, uVelTexel: vt, uDt: dt, uDecay: released ? 0.22 : 0.02 }); dye.swap();
+
+  run(P.display, null, { uTexel: dye.texel, uDye: dye.read, uAspect: aspect });
+  requestAnimationFrame(frame);
+}
+
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(init, 200); });
+await document.fonts.load('800 100px Fraunces').catch(() => {});
+init();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
