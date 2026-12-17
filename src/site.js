@@ -85,7 +85,7 @@ const clamp = (v) => Math.max(0, Math.min(1, v));
 function onScroll() {
   const vh = innerHeight, p = scrollY / vh;
   document.body.classList.toggle('past', p > 0.85);
-  veil.style.opacity = clamp((p - 0.6) / 0.8) * 0.85;
+  veil.style.opacity = clamp((p - 0.6) / 0.8) * 0.4;
 
   // statement: words light up as the paragraph crosses the middle of the screen
   const r = say.getBoundingClientRect(), k = clamp((vh * 0.85 - r.top) / (r.height + vh * 0.35));

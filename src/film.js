@@ -132,10 +132,12 @@ vec3 nameNormal(vec3 p){
 // one layer of rain. Drops are a pixel or two wide (not soft smears), fall at real speed,
 // brighter at the head, and the wind gusts the slant. w: width in pixels, lk: streak length, dens: how many
 float rain(vec2 uv, float sc, float v, float w, float lk, float dens){
-  float slant = .12 + .05 * sin(uTime * .21) + .025 * sin(uTime * 1.3 + uv.y);
+  float slant = .2 + .06 * sin(uTime * .21) + .03 * sin(uTime * 1.3 + uv.y);
   uv.x += uv.y * slant;
   float cy = 1. / (sc * .08);                                      // cell height, in screen units
-  vec2 g = vec2(uv.x * sc, (uv.y + uTime * v) / cy), id = floor(g), f = fract(g);
+  vec2 g = vec2(uv.x * sc, (uv.y + uTime * v) / cy);
+  g.y += fract(sin(floor(g.x) * 78.233) * 43758.5) * 7.;          // each column of drops on its own phase: no rows
+  vec2 id = floor(g), f = fract(g);
   float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 91.7), h3 = fract(h * 53.3);
   float len = (.25 + .55 * h2) * lk, y0 = h3 * (1. - len), x = .2 + .6 * fract(h * 17.3);
   float px = abs(f.x - x) / sc * uRes.y;                           // distance from the drop in pixels
@@ -176,10 +178,10 @@ void main(){
       float powder = 1. - exp(-d * 1.8);                                        // dense cores stay dark; edges glow
       float sky = mix(.35, 1., smoothstep(-2., 3., p.y));                       // undersides darker than tops
       float fd = length(p - uFlashPos);
-      vec3 c = vec3(.01, .012, .018) * sky
-             + vec3(.46, .51, .62) * shadow * powder * sky * .6                                   // moonlit tops and edges
-             + vec3(.5, .55, .66) * pow(shadow, 3.) * (1. - powder) * sky * .12                    // silver where thin edges catch the moon
-             + vec3(.82, .86, 1.) * uFlash * (3.4 / (1. + fd * fd * 1.1) + .12) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
+      vec3 c = vec3(.012, .014, .02) * sky
+             + vec3(.46, .51, .62) * shadow * powder * sky * .78                                   // moonlit tops and edges
+             + vec3(.5, .55, .66) * pow(shadow, 3.) * (1. - powder) * sky * .14                    // silver where thin edges catch the moon
+             + vec3(.82, .86, 1.) * uFlash * (3.3 / (1. + fd * fd * 1.3) + .04) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
       float a = 1. - exp(-d * dt * 2.6);
       col += T * a * c;
       T *= 1. - a;
@@ -237,10 +239,10 @@ void main(){
                    + vec3(.5, .5, .9) * (.02 / (bd + .05) + .006 / (bb + .05)) * .35);                              // wide violet halo
   }
   // rain, in three depths, catching the light when it flashes
-  float drops = rain(uv, 260., 1.0, .9, 1., .45) * .07 + rain(uv + .31, 140., 1.45, 1.2, .8, .32) * .09
-              + rain(uv + .67, 70., 2.1, 1.8, .55, .22) * .11 + rain(uv + .13, 30., 3.2, 3.2, .3, .12) * .1;
+  float drops = rain(uv, 260., .7, .9, 1., .45) * .07 + rain(uv + .31, 140., 1.0, 1.2, .8, .32) * .09
+              + rain(uv + .67, 70., 1.45, 1.8, .55, .22) * .11 + rain(uv + .13, 30., 2.2, 3.2, .3, .12) * .1;
   float back = dot(col, vec3(.3, .5, .2));                       // drops show up where the sky behind them is lit
-  col += vec3(.62, .67, .78) * drops * (.45 + back * 5. + uFlash * 8.) * uRain;
+  col += vec3(.62, .67, .78) * drops * (.4 + min(back, .15) * 2. + uFlash * 3.) * uRain;
   col += vec3(.012, .014, .02) * smoothstep(.15, -.6, uv.y) * uRain;      // mist where the rain hangs low
 
   col = aces(col * uExposure);
