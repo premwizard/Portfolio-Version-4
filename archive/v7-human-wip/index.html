@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prem: AI / ML engineer</title>
+  <meta name="description" content="Prem, AI / ML engineer. Portfolio." />
+  <meta name="theme-color" content="#93bdfd" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body class="is-loading">
+  <canvas id="gl"></canvas>
+  <div id="cursor" aria-hidden="true"></div>
+
+  <!-- Loader -->
+  <div id="loader">
+    <div class="ld-top"><span class="ld-name" data-me="name"></span><span data-me="role"></span></div>
+    <div class="ld-mid">
+      <svg class="ld-svg" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="96" class="ld-track"/><circle id="ld-ring" cx="100" cy="100" r="96" pathLength="1" class="ld-prog"/></svg>
+      <div class="ld-num"><span id="ld-n">0</span><sup>%</sup></div>
+    </div>
+    <div class="ld-bar"><i id="ld-bar"></i></div>
+  </div>
+
+  <!-- Fixed chrome -->
+  <header class="top">
+    <a class="logo" href="#hero" aria-label="Back to top"><span class="logo-mark"></span><span data-me="name"></span></a>
+    <nav class="nav">
+      <a href="#levels">Levels</a><a href="#statement">About</a><a href="#toolkit">Toolkit</a><a href="#work">Work</a>
+    </nav>
+    <a class="pill pill--white" href="#contact">Contact me <i>→</i></a>
+  </header>
+  <footer class="bottom">
+    <span class="b-left" data-me="location"></span>
+    <span class="b-mid"><i class="arrow">↓</i> Scroll More</span>
+    <span class="b-right"><span class="copy"></span></span>
+  </footer>
+
+  <main id="story">
+    <section id="hero" class="sec" style="--h:170vh">
+      <div class="sticky">
+        <div class="hero-copy">
+          <p class="hero-role"><span data-me="role"></span></p>
+          <h1 class="hero-line"></h1>
+        </div>
+      </div>
+    </section>
+
+    <section id="levels" class="sec" style="--h:360vh">
+      <div class="sticky">
+        <div class="lv-head">
+          <h2 class="lv-title"></h2>
+          <p class="lv-sub"></p>
+        </div>
+        <div class="lv-card glass">
+          <div class="lv-rail"></div>
+          <div class="lv-items"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="statement" class="sec" style="--h:260vh">
+      <div class="sticky">
+        <p class="st-text"></p>
+      </div>
+    </section>
+
+    <section id="toolkit" class="sec" style="--h:260vh">
+      <div class="sticky">
+        <div class="tk glass">
+          <h2 class="tk-title"></h2>
+          <p class="tk-sub"></p>
+          <div class="tk-tabs" role="tablist"></div>
+          <div class="tk-panes"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="work" class="sec" style="--h:340vh">
+      <div class="sticky">
+        <div class="wk-head"><h2>Selected work</h2><span class="wk-count"></span></div>
+        <div class="wk-track"></div>
+      </div>
+    </section>
+
+    <section id="contact" class="sec" style="--h:160vh">
+      <div class="sticky">
+        <div class="ct">
+          <h2 class="ct-title"></h2>
+          <p class="ct-sub"></p>
+          <a class="pill pill--white ct-mail"></a>
+          <div class="ct-social"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
