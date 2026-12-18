@@ -4,8 +4,8 @@ import { me } from './content.js';
 // volumetric storm clouds lit by the moon and by lightning inside them, and the name as solid
 // dark glass, traced from a distance field. The camera pushes through the clouds as they part.
 
-document.getElementById('role').textContent = me.role;
-document.title = `${me.name}: ${me.role}`;
+document.getElementById('role').textContent = me.roles.slice(0, 2).join(' · ');
+document.title = `${me.name}: ${me.roles.slice(0, 2).join(' & ')}`;
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) { document.body.innerHTML = '<p style="color:#ccc;font:16px system-ui;padding:40px">This needs a browser with WebGL2.</p>'; throw new Error('no WebGL2'); }
@@ -46,9 +46,9 @@ function nameField(W = 2048, H = 512) {
   x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
   let size = 392;
   x.font = `700 ${size}px Cinzel, Georgia, serif`; x.letterSpacing = `${size * 0.08}px`;
-  const tw = x.measureText(me.name.toUpperCase()).width;
+  const tw = x.measureText(me.title.toUpperCase()).width;
   if (tw > W * 0.92) { size *= (W * 0.92) / tw; x.font = `700 ${size}px Cinzel, Georgia, serif`; x.letterSpacing = `${size * 0.08}px`; }
-  x.fillText(me.name.toUpperCase(), W / 2, H * 0.53);
+  x.fillText(me.title.toUpperCase(), W / 2, H * 0.53);
   const img = x.getImageData(0, 0, W, H).data;
 
   // exact Euclidean distance transform (Felzenszwalb & Huttenlocher), once for each side of the edge
