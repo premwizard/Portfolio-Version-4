@@ -2,7 +2,7 @@ import { me } from './content.js';
 
 // A title reveal through a thunderstorm. Everything is rendered live in one shader:
 // volumetric storm clouds lit by the moon and by lightning inside them, and the name as solid
-// brushed steel, traced from a distance field. The camera pushes through the clouds as they part.
+// dark glass, traced from a distance field. The camera pushes through the clouds as they part.
 
 document.getElementById('role').textContent = me.role;
 document.title = `${me.name}: ${me.role}`;
@@ -92,7 +92,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1., float((gl_VertexI
 const FS = `#version 300 es
 precision highp float; precision highp sampler3D;
 out vec4 o;
-uniform vec2 uRes, uName, uHit; uniform float uTime, uFov, uReveal, uFlash, uGlint, uExposure, uCharge, uWave, uIdle, uRain, uBoltN, uBoltI, uNameOn;
+uniform vec2 uRes, uName; uniform float uTime, uFov, uReveal, uFlash, uGlint, uExposure, uRain, uBoltN, uBoltI, uNameOn;
 uniform vec3 uCam, uTgt, uFlashPos;
 uniform vec2 uBolt[24], uBranch[12]; uniform float uBranchN;
 uniform sampler3D uNoise; uniform sampler2D uSdf;
@@ -129,52 +129,48 @@ vec3 nameNormal(vec3 p){
   return normalize(vec3(sdName(p + e.xyy) - sdName(p - e.xyy), sdName(p + e.yxy) - sdName(p - e.yxy), sdName(p + e.yyx) - sdName(p - e.yyx)));
 }
 
-// one layer of rain. Drops are a pixel or two wide (not soft smears), fall at real speed,
-// brighter at the head, and the wind gusts the slant. w: width in pixels, lk: streak length, dens: how many
-float rain(vec2 uv, float sc, float v, float w, float lk, float dens){
+// one layer of rain. Fewer drops, each one drawn with care: a hair-thin bright core with a faint
+// glow of scattered light round it, a rounder, brighter bead at the falling head, a tail that thins
+// and fades, light rippling along its length, and every column falling at its own speed.
+// w: width in pixels, lk: streak length, dens: share of cells with a drop, blur: defocus in pixels (near drops)
+float rain(vec2 uv, float sc, float v, float w, float lk, float dens, float blur){
   float slant = .2 + .06 * sin(uTime * .21) + .03 * sin(uTime * 1.3 + uv.y);
   uv.x += uv.y * slant;
   float cy = 1. / (sc * .08);                                      // cell height, in screen units
-  vec2 g = vec2(uv.x * sc, (uv.y + uTime * v) / cy);
-  g.y += fract(sin(floor(g.x) * 78.233) * 43758.5) * 7.;          // each column of drops on its own phase: no rows
+  float col = floor(uv.x * sc), hc = fract(sin(col * 78.233) * 43758.5);
+  vec2 g = vec2(uv.x * sc, (uv.y + uTime * v * (.85 + .3 * hc)) / cy);   // each column at its own speed
+  g.y += hc * 7.;                                                  // and its own phase: no rows
   vec2 id = floor(g), f = fract(g);
   float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), h2 = fract(h * 91.7), h3 = fract(h * 53.3);
-  float len = (.25 + .55 * h2) * lk, y0 = h3 * (1. - len), x = .2 + .6 * fract(h * 17.3);
-  float px = abs(f.x - x) / sc * uRes.y;                           // distance from the drop in pixels
-  float core = smoothstep(w, w * .3, px);
+  if (h < 1. - dens) return 0.;
+  float len = (.3 + .5 * h2) * lk, y0 = h3 * (1. - len), x = .2 + .6 * fract(h * 17.3);
+  float px = abs(f.x - x) / sc * uRes.y;                           // distance from the drop's axis, in pixels
   float a = (f.y - y0) / len;                                      // 0 at the head (falling down), 1 at the tail
-  float body = step(0., a) * step(a, 1.) * smoothstep(0., .06, a) * pow(1. - clamp(a, 0., 1.), 1.4);
-  return step(1. - dens, h) * core * body * (.35 + .65 * h2);
+  if (a < -.08 || a > 1.) return 0.;
+  float tail = 1. - clamp(a, 0., 1.);
+  float wid = w * (.45 + .55 * tail) + blur;                       // thinner toward the tail, wider when out of focus
+  float core = smoothstep(wid, wid * .2, px);
+  float glow = exp(-px / (wid * 2.2 + 1.)) * .22;                  // light scattered round the drop
+  float body = smoothstep(-.02, .06, a) * pow(tail, 1.5);
+  float bead = exp(-pow(a * len * 9., 2.) - px * px / (wid * wid * 1.6)) * .9;   // the drop itself, at the head
+  float ripple = .78 + .22 * sin(a * 34. + h * 60. + uTime * 24.);  // light catching its moving surface
+  return ((core + glow) * body * ripple + bead) * (.4 + .6 * h2) / (1. + blur * .45);
 }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 
-void main(){
-  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
-  vec3 f = normalize(uTgt - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f);
-  vec3 rd = normalize(f * uFov + uv.x * r + uv.y * u);
-
-  // 1. find the name, if this ray meets it
-  float th = 1e9, t = 0.;
-  for (int i = 0; i < 110; i++) {
-    if (uNameOn < .5) break;   // past the hero: no name to find
-    float d = sdName(uCam + rd * t);
-    if (d < .0008) { th = t; break; }
-    t += d * .9;
-    if (t > 14.) break;
-  }
-
-  // 2. march the storm up to it
+// the storm along a ray: colour gathered, and how much light still gets through (a).
+// cheap: one shadow sample fewer, for rays seen through the glass
+vec4 storm(vec3 ro, vec3 rd, float s, float end, int steps, bool cheap){
   vec3 col = vec3(0.); float T = 1.;
-  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-  float s = .05 + ign * .15, end = min(th, 16.);
-  for (int i = 0; i < 140; i++) {
+  for (int i = 0; i < steps; i++) {
     if (s > end || T < .015) break;
-    vec3 p = uCam + rd * s;
+    vec3 p = ro + rd * s;
     float d = clouds(p);
-    float dt = d < -.4 ? .3 : .12;
+    float dt = (d < -.4 ? .3 : .12) * (cheap ? 2. : 1.);
     if (d > 0.) {
       // how much cloud lies between here and the moon: two samples along the way
-      float shadow = exp(-(max(clouds(p + MOON * .22), 0.) * .6 + max(clouds(p + MOON * .65), 0.) * 1.1));
+      float shadow = cheap ? exp(-max(clouds(p + MOON * .4), 0.) * 1.4)
+                           : exp(-(max(clouds(p + MOON * .22), 0.) * .6 + max(clouds(p + MOON * .65), 0.) * 1.1));
       float powder = 1. - exp(-d * 1.8);                                        // dense cores stay dark; edges glow
       float sky = mix(.35, 1., smoothstep(-2., 3., p.y));                       // undersides darker than tops
       float fd = length(p - uFlashPos);
@@ -182,45 +178,113 @@ void main(){
              + vec3(.46, .51, .62) * pow(shadow, 1.4) * powder * sky * 1.25                                   // moonlit tops and edges
              + vec3(.5, .55, .66) * pow(shadow, 3.) * (1. - powder) * sky * .14                    // silver where thin edges catch the moon
              + vec3(.82, .86, 1.) * uFlash * (3.3 / (1. + fd * fd * 1.3) + .04) * (.3 + .7 * shadow) * powder;   // lightning glowing inside it
-      float a = (1. - exp(-d * dt * 2.6)) * smoothstep(.4, 2.2, s);   // no fog right in front of the lens
+      float a = (1. - exp(-d * dt * 2.6)) * smoothstep(.4, 2.2, length(p - uCam));   // no fog right in front of the lens
       col += T * a * c;
       T *= 1. - a;
     }
     s += dt;
   }
+  return vec4(col, T);
+}
+vec3 skyFar(vec3 rd){ return mix(vec3(.008, .009, .013), vec3(.045, .05, .065), smoothstep(-.4, .8, rd.y)) + vec3(.6, .65, .8) * uFlash * .02; }
 
-  if (T < .02) T = 0.;   // fully clouded: nothing behind (bright steel highlights must not bleed through)
+// rain on the glass: drops sliding down the front of the letters, each leaving a thin wet trail,
+// and small beads that stay put. Returns how the surface bends (xy) and where water is (z).
+float hsh(float x){ return fract(sin(x * 91.345) * 47453.53); }
+vec3 glassRain(vec2 q){
+  vec2 bend = vec2(0.); float wet = 0.;
+  for (int k = 0; k < 2; k++) {                                     // two staggered sets of columns
+    float cols = 15. + float(k) * 7., cx = floor(q.x * cols + float(k) * .5);
+    float h = hsh(cx + float(k) * 13.1), h2 = hsh(cx * 1.7 + 3.3 + float(k));
+    if (h < .35) continue;                                          // not every column has a drop
+    float x0 = (cx + .25 + .5 * h2 - float(k) * .5) / cols;
+    float yd = .6 - fract(uTime * (.035 + .06 * h) + h * 7.) * 1.25;   // slides down, then a new one starts above
+    x0 += sin(q.y * 9. + h * 20.) * .004;                           // drops wander as they run
+    float r = .016 + .012 * h2;
+    vec2 d = vec2(q.x - x0, (q.y - yd) * .8);
+    float m = smoothstep(r, r * .55, length(d));
+    bend += d / r * m * 1.1;
+    wet = max(wet, m);
+    float tr = smoothstep(.0035, .0, abs(q.x - x0)) * step(yd, q.y) * exp(-(q.y - yd) * 5.);   // the trail it leaves
+    bend.x += sign(q.x - x0) * tr * .25; wet = max(wet, tr * .6);
+  }
+  vec2 g = q * 38., id = floor(g), f = fract(g) - .5;               // small beads
+  float hb = fract(sin(dot(id, vec2(41.3, 289.1))) * 43758.5);
+  if (hb > .78) {
+    vec2 c = f - (vec2(fract(hb * 13.), fract(hb * 29.)) - .5) * .5;
+    float rb = .12 + .14 * fract(hb * 7.), mb = smoothstep(rb, rb * .5, length(c));
+    bend += c / rb * mb * .7; wet = max(wet, mb);
+  }
+  return vec3(bend, wet);
+}
 
-  // 3. what lies beyond: the steel name, or the dark sky
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  vec3 f = normalize(uTgt - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f);
+  vec3 rd = normalize(f * uFov + uv.x * r + uv.y * u);
+
+  // 1. find the name, if this ray meets it
+  float th = 1e9, t = 0., md = 1e9;   // md: how close the ray came to the letters, for their glow
+  for (int i = 0; i < 110; i++) {
+    if (uNameOn < .5) break;   // past the hero: no name to find
+    float d = sdName(uCam + rd * t);
+    md = min(md, d);
+    if (d < .0008) { th = t; break; }
+    t += d * .9;
+    if (t > 14.) break;
+  }
+
+  // 2. march the storm up to it
+  vec4 st = storm(uCam, rd, .05 + ign * .15, min(th, 16.), 140, false);
+  vec3 col = st.rgb; float T = st.a;
+
+  if (T < .02) T = 0.;   // fully clouded: nothing behind (bright highlights on the glass must not bleed through)
+
+  // 3. what lies beyond: the glass name, or the dark sky
   vec3 far;
   if (th < 1e8) {
-    vec3 p = uCam + rd * th, n = nameNormal(p), v = -rd, rf = reflect(rd, n);
-    // the storm reflected in steel: dark, with a pale band above, and the lightning
-    vec3 env = mix(vec3(.02, .022, .03), vec3(.55, .58, .66), smoothstep(-.1, .7, rf.y));
-    env += vec3(.85, .9, 1.) * uFlash * 1.4 * pow(max(dot(rf, normalize(uFlashPos - p)), 0.), 3.);
-    float brush = .86 + .14 * N(vec3(p.x * 1.2, p.y * 60., p.z * 60.)).r;       // fine brushing along the letters
-    vec3 steel = vec3(.66, .68, .72) * brush;
-    float fres = .55 + .45 * pow(1. - max(dot(n, v), 0.), 5.);
-    far = steel * env * fres * 1.9;
-    vec3 key = normalize(vec3(-.5, .7, .9));                                    // a cold key light from the upper left
-    far += vec3(.8, .85, .95) * pow(max(dot(n, normalize(key + v)), 0.), 40.) * 1.2;
-    // a glint that sweeps across, left to right
-    vec3 lp = vec3(mix(-5., 5., uGlint), 1.6, 3.), l = normalize(lp - p), h = normalize(l + v);
-    far += vec3(1., .96, .9) * (pow(max(dot(n, h), 0.), 70.) * 4. + pow(max(dot(n, h), 0.), 12.) * .25) * smoothstep(0., .15, uGlint) * smoothstep(1., .85, uGlint);
-    far += steel * max(dot(n, MOON), 0.) * .07 + steel * .015;
-    // where the lightning struck, current runs through veins in the steel, like circuits, like neurons
+    vec3 p = uCam + rd * th, n = nameNormal(p), v = -rd;
     float face = smoothstep(.55, .95, n.z);
-    float v1 = abs(fract(N(vec3(p.xy * 2.6, 1.3)).r * 9.) - .5), v2 = abs(fract(N(vec3(p.xy * 5.3, 7.7)).g * 7.) - .5);
-    float vein = smoothstep(.045, .0, v1) + smoothstep(.035, .0, v2) * .6;
-    float dist = length(p.xy - uHit);
-    float surge = exp(-pow((dist - uWave) * 3.2, 2.));
-    float energy = uCharge * (smoothstep(uWave + .1, uWave - .4, dist) * .45 + surge * 1.6)
-                 + uIdle * (.35 + .65 * pow(.5 + .5 * sin(uTime * 1.7 - dist * 3.), 3.));
-    far += vec3(.45, .75, 1.) * vein * face * energy * 2.2;
+    vec3 wet = glassRain(p.xy);
+    n = normalize(n + vec3(wet.xy * .9, 0.) * face);                         // water on the face bends the light
+    float F = .04 + .96 * pow(1. - max(dot(n, v), 0.), 5.);                   // glass: a mirror only at grazing angles
+    // what it reflects: the storm, dark with a pale band above, and the lightning
+    vec3 rf = reflect(rd, n);
+    vec3 env = mix(vec3(.015, .017, .024), vec3(.5, .54, .62), smoothstep(-.1, .7, rf.y));
+    env += vec3(.85, .9, 1.) * uFlash * 1.6 * pow(max(dot(rf, normalize(uFlashPos - p)), 0.), 3.);
+    vec3 key = normalize(vec3(-.5, .7, .9));
+    vec3 refl = env + vec3(.9, .94, 1.) * pow(max(dot(rf, key), 0.), 90.) * 3.;
+    vec3 lp = vec3(mix(-5., 5., uGlint), 1.6, 3.), hv = normalize(normalize(lp - p) + v);   // the glint that sweeps across
+    refl += vec3(1., .97, .92) * (pow(max(dot(n, hv), 0.), 120.) * 9. + pow(max(dot(n, hv), 0.), 18.) * .3) * smoothstep(0., .15, uGlint) * smoothstep(1., .85, uGlint);
+    // what it lets through: into the letter, out of its flat back, and on into the storm behind
+    vec3 r1 = refract(rd, n, 1. / 1.5);
+    float thick = .15 / max(abs(r1.z), .22);                                   // longer paths through the bevels
+    vec3 r2 = refract(r1, vec3(0., 0., 1.), 1.5);
+    bool tir = dot(r2, r2) < .5;                                               // trapped inside: total internal reflection
+    if (tir) r2 = reflect(r1, vec3(0., 0., 1.));
+    vec3 pe = p + r1 * thick;
+    vec4 bg = storm(pe, r2, .02, 10., 44, true);
+    vec3 behind = bg.rgb + bg.a * skyFar(r2);
+    vec3 smoke = exp(-thick * vec3(6.8, 5.9, 5.));                             // smoked glass, a little cooler in the thick parts
+    vec3 trans = behind * smoke * (tir ? .4 : 1.9);
+    far = mix(trans, refl, F);
+    // the edges hold light: a thin bright line along the bevels, and the flash caught inside them
+    float rim = pow(1. - face, 3.) * (1. - F);
+    far += vec3(.32, .36, .44) * rim * .18 + vec3(.75, .82, 1.) * uFlash * rim * .9;
+    // water on the face: a dark rim and a bright point where each drop catches the light
+    far += vec3(.85, .9, 1.) * wet.z * face * pow(max(dot(n, key), 0.), 24.) * .6;
   } else {
-    far = mix(vec3(.008, .009, .013), vec3(.045, .05, .065), smoothstep(-.4, .8, rd.y)) + vec3(.6, .65, .8) * uFlash * .02;
+    far = skyFar(rd);
   }
   col += T * far;
+
+  // the letters glow: a soft halo that follows their shapes, dimmed where cloud hangs in front,
+  // brighter for a moment when the lightning flashes
+  if (md < 1.) {
+    float halo = exp(-md * 48.) * 1.1 + exp(-md * 12.) * .4;           // a tight bright edge, and a wide soft bloom
+    col += vec3(.5, .68, 1.) * halo * uReveal * (.25 + .75 * T) * (.3 + uFlash * 1.2) * (th < 1e8 ? .06 : 1.);   // around the letters, not on their faces
+  }
 
   // the lightning itself: a forked bolt, while it lasts
   if (uBoltI > .01) {
@@ -241,8 +305,9 @@ void main(){
                    + vec3(.5, .5, .9) * (.02 / (bd + .05) + .006 / (bb + .05)) * .35);                              // wide violet halo
   }
   // rain, in three depths, catching the light when it flashes
-  float drops = rain(uv, 260., .7, .9, 1., .45) * .07 + rain(uv + .31, 140., 1.0, 1.2, .8, .32) * .09
-              + rain(uv + .67, 70., 1.45, 1.8, .55, .22) * .11 + rain(uv + .13, 30., 2.2, 3.2, .3, .12) * .1;
+  // four depths, far to near; the nearest falls past out of focus. Far fewer drops than before.
+  float drops = rain(uv, 230., .72, .8, 1., .09, 0.) * .06 + rain(uv + .31, 120., 1.0, 1.1, .85, .07, 0.) * .085
+              + rain(uv + .67, 60., 1.45, 1.6, .6, .05, 0.) * .1 + rain(uv + .13, 24., 2.3, 2.6, .35, .03, 5.) * .12;
   float back = dot(col, vec3(.3, .5, .2));                       // drops show up where the sky behind them is lit
   col += vec3(.62, .67, .78) * drops * (.4 + min(back, .15) * 2. + uFlash * 3.) * uRain;
   col += vec3(.012, .014, .02) * smoothstep(.15, -.6, uv.y) * uRain;      // mist where the rain hangs low
@@ -424,13 +489,7 @@ function frame(now) {
     const br = L.lead < 1 ? [null] : boltFor(L.key, L.pos).branch.map((P) => project(P, s.cam, tgt, s.fov));
     if (br.every(Boolean)) { gl.uniform2fv(U['uBranch[0]'], new Float32Array(br.flat())); gl.uniform1f(U.uBranchN, br.length); } else gl.uniform1f(U.uBranchN, 0);
   }
-  // the charge in the steel after the strike, and its slow pulse afterwards
-  const since = t - 10.0;
-  gl.uniform1f(U.uCharge, since > 0 ? Math.exp(-since * 0.8) * 1.4 : 0);
-  gl.uniform1f(U.uWave, since > 0 ? since * 2.4 : -1);
-  gl.uniform1f(U.uIdle, 0.22 * ease(span(t, 11.5, 14)) * (rel > 0 ? 1 - ease(Math.min(1, rel / 0.8)) : 1));
   gl.uniform1f(U.uNameOn, rel < 1.3 ? 1 : 0);
-  gl.uniform2f(U.uHit, 0.05, 0.3);
   gl.uniform1f(U.uRain, ease(span(t, 0.5, 3)));
   gl.uniform1f(U.uExposure, s.exposure * 1.05);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
